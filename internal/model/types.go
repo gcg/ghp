@@ -23,20 +23,20 @@ type Label struct {
 
 // PullRequest represents a GitHub pull request.
 type PullRequest struct {
-	Number         int       `json:"number"`
-	Title          string    `json:"title"`
-	URL            string    `json:"url"`
-	State          string    `json:"state"` // OPEN, CLOSED, MERGED
-	IsDraft        bool      `json:"isDraft"`
-	Author         string    `json:"author"`
-	HeadRefName    string    `json:"headRefName"`
-	BaseRefName    string    `json:"baseRefName"`
-	Repository     string    `json:"repository"` // owner/repo
-	ReviewDecision string    `json:"reviewDecision"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, etc.
+	Number         int        `json:"number"`
+	Title          string     `json:"title"`
+	URL            string     `json:"url"`
+	State          string     `json:"state"` // OPEN, CLOSED, MERGED
+	IsDraft        bool       `json:"isDraft"`
+	Author         string     `json:"author"`
+	HeadRefName    string     `json:"headRefName"`
+	BaseRefName    string     `json:"baseRefName"`
+	Repository     string     `json:"repository"`     // owner/repo
+	ReviewDecision string     `json:"reviewDecision"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, etc.
 	CheckState     CheckState `json:"checkState"`
-	UpdatedAt      time.Time `json:"updatedAt"`
-	Additions      int       `json:"additions"`
-	Deletions      int       `json:"deletions"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+	Additions      int        `json:"additions"`
+	Deletions      int        `json:"deletions"`
 }
 
 // Issue represents a GitHub issue.
@@ -60,15 +60,15 @@ type RepoContext struct {
 
 // Snapshot represents a cached dashboard snapshot.
 type Snapshot struct {
-	RepoContext     RepoContext   `json:"repoContext"`
-	RecentPRs       []PullRequest `json:"recentPRs"`
+	RepoContext      RepoContext   `json:"repoContext"`
+	RecentPRs        []PullRequest `json:"recentPRs"`
 	WaitingForReview []PullRequest `json:"waitingForReview"`
-	AssignedIssues  []Issue       `json:"assignedIssues"`
-	LastRefreshed   time.Time     `json:"lastRefreshed"`
+	AssignedIssues   []Issue       `json:"assignedIssues"`
+	LastRefreshed    time.Time     `json:"lastRefreshed"`
 }
 
 // SortReviews sorts pull requests by review priority:
-// review needed < changes requested < approved < draft / none
+// review needed (empty or REVIEW_REQUIRED) < changes requested < approved < draft
 func SortReviews(prs []PullRequest) {
 	sort.SliceStable(prs, func(i, j int) bool {
 		pi := reviewPriority(prs[i])
@@ -85,20 +85,23 @@ func reviewPriority(pr PullRequest) int {
 		return 4
 	}
 	switch pr.ReviewDecision {
-	case "REVIEW_REQUIRED":
+	case "", "REVIEW_REQUIRED":
 		return 1
 	case "CHANGES_REQUESTED":
 		return 2
 	case "APPROVED":
 		return 3
 	default:
-		return 4
+		return 1
 	}
 }
 
 // FindBranchPR finds a pull request matching the given branch name from a list,
 // preferring open PRs over closed/merged ones.
 func FindBranchPR(branch string, prs []PullRequest) *PullRequest {
+	if branch == "" {
+		return nil
+	}
 	var best *PullRequest
 	for i := range prs {
 		if prs[i].HeadRefName != branch {
@@ -114,7 +117,7 @@ func FindBranchPR(branch string, prs []PullRequest) *PullRequest {
 }
 
 // FormatRelativeTime formats a time.Time relative to now in a concise format
-// (e.g., "just now", "45s ago", "12m ago", "3h ago", "4d ago"). Returns "never" for zero time.
+// (e.g., "just now", "2s ago", "45s ago", "12m ago", "3h ago", "4d ago"). Returns "never" for zero time.
 func FormatRelativeTime(t, now time.Time) string {
 	if t.IsZero() {
 		return "never"
@@ -124,7 +127,7 @@ func FormatRelativeTime(t, now time.Time) string {
 		diff = 0
 	}
 
-	if diff < 10*time.Second {
+	if diff < time.Second {
 		return "just now"
 	}
 	if diff < time.Minute {
