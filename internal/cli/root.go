@@ -12,6 +12,7 @@ import (
 	"github.com/gcg/ghp/internal/gh"
 	"github.com/gcg/ghp/internal/model"
 	"github.com/gcg/ghp/internal/store"
+	"github.com/gcg/ghp/internal/tui"
 )
 
 type Options struct {
@@ -66,9 +67,19 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 				isTTY = opts.IsTTY()
 			}
 
-			// TTY check: if isTTY && !jsonFlag && !plainFlag && opts.RunTUI != nil
-			if isTTY && !jsonFlag && !plainFlag && opts.RunTUI != nil {
-				return opts.RunTUI(ctx, dir)
+			if isTTY && !jsonFlag && !plainFlag {
+				runTUI := opts.RunTUI
+				if runTUI == nil {
+					runTUI = func(ctx context.Context, cwd string) error {
+						return tui.Run(ctx, tui.AppOptions{
+							CWD:     cwd,
+							Version: version,
+							Store:   st,
+							Client:  client,
+						})
+					}
+				}
+				return runTUI(ctx, dir)
 			}
 
 			repoCtx := client.DetectRepo(ctx, dir)
