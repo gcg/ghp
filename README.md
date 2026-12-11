@@ -1,0 +1,130 @@
+# ghp (*GitHub Pulse / Pane*)
+
+`ghp` is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests, pull requests waiting for your review across all repositories, and your assigned issues via the `gh` CLI with local caching and a persistent config file.
+
+---
+
+## Requirements
+
+- **GitHub CLI (`gh`):** Must be installed and authenticated (`gh auth login`).
+- **Terminal:** UTF-8 compatible TTY with minimum dimensions of **40 columns by 10 rows** (recommended `>= 110` columns for expanded layout).
+
+---
+
+## Installation
+
+### Via Homebrew (macOS / Linux)
+
+```sh
+brew install gcg/tap/ghp
+```
+
+### Via Go Install
+
+```sh
+go install github.com/gcg/ghp/cmd/ghp@latest
+```
+
+### From GitHub Releases
+
+Download the pre-compiled binary for your architecture directly from the [GitHub Releases](https://github.com/gcg/ghp/releases) page.
+
+---
+
+## Quick Start
+
+Launch the interactive TUI dashboard in your current working directory:
+
+```sh
+ghp
+```
+
+### Non-Interactive & CLI Flags
+
+- **Plain Text Output:**
+  ```sh
+  ghp --plain
+  ```
+- **JSON Output:**
+  ```sh
+  ghp --json
+  ```
+- **Disable Background Auto-Refresh:**
+  ```sh
+  ghp --no-refresh
+  ```
+- **Specify Custom Target Repository Directory:**
+  ```sh
+  ghp -C /path/to/repo
+  ```
+- **Check Version:**
+  ```sh
+  ghp --version
+  ```
+
+---
+
+## Configuration
+
+`ghp` stores its persistent configuration file at `~/.config/ghp/config.yaml`.
+
+### Settings Include:
+- **`issues_repo`**: Repository used for assigned issues (defaults to the CWD git repository owner/name, e.g. `owner/repo`).
+- **`refresh_interval`**: Background auto-refresh interval (default `60s`).
+
+You can edit settings directly inside the TUI via the in-app settings screen without editing files manually.
+
+---
+
+## Keyboard Shortcuts
+
+| Key | Action |
+| :--- | :--- |
+| `j` / `Down` | Move selection down |
+| `k` / `Up` | Move selection up |
+| `g` / `Home` | Jump to top |
+| `G` / `End` | Jump to bottom |
+| `PgUp` / `PgDn` | Page up / Page down |
+| `o` / `Enter` | Open selected PR or issue in browser |
+| `r` | Manual refresh |
+| `s` / `,` | Open in-app settings screen |
+| `a` | Toggle section filter / view |
+| `q` / `Ctrl+C` | Quit |
+
+*Note:* You can also open PRs and issues via mouse double-click or Cmd-click (including OSC 8 hyperlinks where supported by your terminal).
+
+---
+
+## Terminal Compatibility
+
+- **Dark & Light Themes:** Automatically adapts TUI colors and Markdown rendering to your terminal's background.
+- **Color Support:** Fully respects standard `NO_COLOR` environment variables and `TERM=dumb`.
+- **Responsive Layout:** Automatically scales cleanly from narrow tmux panes (`width < 110`) to wide split screens (`width >= 110`).
+
+---
+
+## Troubleshooting
+
+1. **"gh command not found or not authenticated":**
+   Ensure the GitHub CLI is installed (`brew install gh`) and authenticated (`gh auth login`).
+2. **Stale Data / Rate Limits:**
+   Press `r` to trigger a manual refresh or check your GitHub API rate limit status.
+3. **Narrow Pane Rendering Issues:**
+   Ensure your terminal emulator supports UTF-8 and is at least 40x10 columns.
+
+---
+
+## Development & Testing
+
+Clone the repository and run checks using `make`:
+
+```sh
+make check
+```
+
+Or manually:
+```sh
+go vet ./...
+go test -race ./...
+go build -bin/ghp ./cmd/ghp
+```
