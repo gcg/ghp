@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  pull_request:
+    types: [ closed ]
+    branches: [ main ]
+
+permissions: {}
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.merged == true && !contains(github.event.pull_request.labels.*.name, 'skipci')
+    permissions:
+      contents: write # needed to create GitHub Release and push tags
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Determine next semver tag
+        id: semver
+        env:
+          IS_MAJOR: ${{ contains(github.event.pull_request.labels.*.name, 'major') }}
+          IS_MINOR: ${{ contains(github.event.pull_request.labels.*.name, 'minor') }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.io"
+
+          latest_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
+          echo "Latest tag: $latest_tag"
+
+          version_core="${latest_tag#v}"
+          IFS='.' read -r major minor patch <<< "$version_core"
+
+          if [ "$IS_MAJOR" = "true" ]; then
+            major=$((major + 1))
+            minor=0
+            patch=0
+          elif [ "$IS_MINOR" = "true" ]; then
+            minor=$((minor + 1))
+            patch=0
+          else
+            patch=$((patch + 1))
+          fi
+
+          new_tag="v${major}.${minor}.${patch}"
+          echo "New tag: $new_tag"
+          echo "tag=$new_tag" >> $GITHUB_OUTPUT
+
+      - name: Build binaries
+        env:
+          TAG: ${{ steps.semver.outputs.tag }}
+        run: |
+          mkdir -p dist
+          targets=(
+            "darwin/arm64"
+            "darwin/amd64"
+            "linux/amd64"
+            "linux/arm64"
+            "windows/amd64"
+            "windows/arm64"
+          )
+
+          for target in "${targets[@]}"; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            bin_name="ghp"
+            if [ "$os" = "windows" ]; then
+              bin_name="ghp.exe"
+            fi
+
+            archive_name="ghp_${TAG}_${os}_${arch}.tar.gz"
+            if [ "$os" = "windows" ]; then
+              archive_name="ghp_${TAG}_${os}_${arch}.zip"
+            fi
+
+            echo "Building for $os/$arch..."
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o "$bin_name" ./cmd/ghp
+
+            if [ "$os" = "windows" ]; then
+              zip "dist/$archive_name" "$bin_name"
+            else
+              tar czf "dist/$archive_name" "$bin_name"
+            fi
+            rm -f "$bin_name"
+          done
+
+          cd dist
+          sha256sum * > checksums.txt
+          cd ..
+
+      - name: Create GitHub Release & Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.semver.outputs.tag }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --target "$MERGE_SHA" \
+            --title "$TAG" \
+            --generate-notes
+
+      - name: Update Homebrew Tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ steps.semver.outputs.tag }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN secret not set; skipping Homebrew tap update."
+            exit 0
+          fi
+
+          auth_header="Authorization: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="$auth_header"
+          tap_dir="tap-repo"
+          git clone --depth 1 https://github.com/gcg/homebrew-tap.git "$tap_dir"
+
+          cd "$tap_dir"
+          mkdir -p Formula
+
+          ../scripts/render-homebrew-formula.sh "$TAG" ../dist/checksums.txt > Formula/ghp.rb
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.io"
+          git add Formula/ghp.rb
+
+          if [ -z "$(git status --porcelain -- Formula/ghp.rb)" ]; then
+            echo "Formula is already up to date."
+            exit 0
+          fi
+
+          git commit -m "Update ghp formula to $TAG"
+          git push origin main
