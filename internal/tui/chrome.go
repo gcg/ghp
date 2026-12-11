@@ -3,88 +3,152 @@ package tui
 import (
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
 
+// paneHorizontalPadding returns the left/right inner space count inside renderTitledPane.
+func paneHorizontalPadding(width int) int {
+	if width >= 12 {
+		return 2
+	}
+	if width >= 8 {
+		return 1
+	}
+	return 0
+}
+
+// renderTitledPane renders a rounded Charm box of exact display dimensions (width x height)
+// with independently styled leftTitle and rightMeta embedded in the top border and
+// generous horizontal padding inside the walls.
 func renderTitledPane(leftTitle, rightMeta, body string, width, height int, focused bool) string {
-	if width < 5 {
-		width = 5
+	if width < 6 {
+		width = 6
 	}
 	if height < 3 {
 		height = 3
 	}
 
-	borderColorStyle := styleBorder
+	bs := styleBorder
 	if focused {
-		borderColorStyle = styleBorderFocused
+		bs = styleBorderFocused
 	}
 
-	innerW := width - 2
+	topLine := renderTopBorder(leftTitle, rightMeta, width, bs)
+
+	hPad := paneHorizontalPadding(width)
+	padStr := strings.Repeat(" ", hPad)
+	innerW := width - 2 - (2 * hPad)
+	if innerW < 1 {
+		innerW = 1
+	}
 	innerH := height - 2
-	maxTitleW := innerW - 3
-	if maxTitleW < 1 {
-		maxTitleW = 1
-	}
 
-	leftPart := " " + ansi.Truncate(leftTitle, maxTitleW, "…") + " "
-	rightPart := ""
-	if rightMeta != "" {
-		remW := maxTitleW - ansi.StringWidth(leftPart)
-		if remW > 2 {
-			rightPart = " " + ansi.Truncate(rightMeta, remW-2, "…") + " "
-		}
-	}
-
-	if leftPart != "" && rightPart != "" {
-		for ansi.StringWidth(leftPart)+ansi.StringWidth(rightPart)+1 > innerW && ansi.StringWidth(leftPart) > 5 {
-			tlen := ansi.StringWidth(leftPart) - 3
-			if tlen < 3 {
-				tlen = 3
-			}
-			leftPart = " " + ansi.Truncate(leftTitle, tlen, "…") + " "
-		}
-	}
-
-	dashLen := innerW - ansi.StringWidth(leftPart) - ansi.StringWidth(rightPart)
-	if dashLen < 1 {
-		dashLen = 1
-	}
-	dashes := strings.Repeat("─", dashLen)
-
-	topLine := "╭" + leftPart + dashes + rightPart + "╮"
-	topLine = ansi.Truncate(topLine, width, "")
-	if ansi.StringWidth(topLine) < width {
-		topLine += strings.Repeat("─", width-ansi.StringWidth(topLine))
-	}
-	topLine = borderColorStyle.Render(topLine)
-
-	bottomLine := "╰" + strings.Repeat("─", innerW) + "╯"
-	bottomLine = borderColorStyle.Render(bottomLine)
+	leftWall := bs.Render("│") + padStr
+	rightWall := padStr + bs.Render("│")
 
 	bodyLines := strings.Split(body, "\n")
-	var formattedBody []string
+	lines := make([]string, 0, height)
+	lines = append(lines, topLine)
 	for i := 0; i < innerH; i++ {
 		line := ""
 		if i < len(bodyLines) {
 			line = bodyLines[i]
 		}
-		line = ansi.Truncate(line, innerW, "")
-		pad := innerW - ansi.StringWidth(line)
-		if pad > 0 {
+		w := lipgloss.Width(line)
+		if w > innerW {
+			line = ansi.Truncate(line, innerW, "")
+			w = lipgloss.Width(line)
+		}
+		if pad := innerW - w; pad > 0 {
 			line += strings.Repeat(" ", pad)
 		}
-		side := borderColorStyle.Render("│")
-		formattedBody = append(formattedBody, side+line+side)
+		lines = append(lines, leftWall+line+rightWall)
+	}
+	lines = append(lines, bs.Render("╰"+strings.Repeat("─", width-2)+"╯"))
+	return strings.Join(lines, "\n")
+}
+
+func renderTopBorder(leftTitle, rightMeta string, width int, bs lipgloss.Style) string {
+	// Outer caps: "╭─" (2) and "─╮" (2) => budget = width - 4.
+	budget := width - 4
+	if budget < 4 {
+		return bs.Render("╭" + strings.Repeat("─", width-2) + "╮")
 	}
 
-	var sb strings.Builder
-	sb.WriteString(topLine)
-	sb.WriteString("\n")
-	for _, l := range formattedBody {
-		sb.WriteString(l)
-		sb.WriteString("\n")
-	}
-	sb.WriteString(bottomLine)
+	left := strings.TrimSpace(leftTitle)
+	right := strings.TrimSpace(rightMeta)
 
-	return sb.String()
+	leftW, rightW := 0, 0
+	if left != "" {
+		leftW = lipgloss.Width(left) + 2 // " " + left + " "
+	}
+	if right != "" {
+		rightW = lipgloss.Width(right) + 2 // " " + right + " "
+	}
+
+	if right != "" && leftW+rightW+1 > budget {
+		maxLeft := budget - rightW - 3
+		if maxLeft >= 4 {
+			left = ansi.Truncate(left, maxLeft, "…")
+			leftW = lipgloss.Width(left) + 2
+		} else {
+			right, rightW = "", 0
+		}
+	}
+	if left != "" && leftW > budget {
+		maxL := budget - 2
+		if maxL < 1 {
+			maxL = 1
+		}
+		left = ansi.Truncate(left, maxL, "…")
+		leftW = lipgloss.Width(left) + 2
+	}
+
+	fill := budget - leftW - rightW
+	if fill < 0 {
+		fill = 0
+	}
+
+	var b strings.Builder
+	b.WriteString(bs.Render("╭─"))
+	if left != "" {
+		b.WriteString(" " + left + " ")
+	}
+	if fill > 0 {
+		b.WriteString(bs.Render(strings.Repeat("─", fill)))
+	}
+	if right != "" {
+		b.WriteString(" " + right + " ")
+	}
+	b.WriteString(bs.Render("─╮"))
+	return b.String()
+}
+
+func renderFooterBar(statusMsg string, width int) string {
+	var footer string
+	if statusMsg != "" {
+		footer = "  " + styleDanger.Render(statusMsg)
+	} else {
+		key := func(k, label string) string {
+			return styleFooterKey.Render(k) + " " + styleFooter.Render(label)
+		}
+		footer = "  " + strings.Join([]string{
+			key("j/k", "move"),
+			key("o", "open"),
+			key("r", "refresh"),
+			key("s", "settings"),
+			key("a", "about"),
+			key("q", "quit"),
+		}, "  ")
+	}
+	w := lipgloss.Width(footer)
+	if w > width {
+		footer = ansi.Truncate(footer, width, "")
+		w = lipgloss.Width(footer)
+	}
+	if pad := width - w; pad > 0 {
+		footer += strings.Repeat(" ", pad)
+	}
+	return footer
 }

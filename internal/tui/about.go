@@ -152,7 +152,7 @@ func renderAboutPopup(version, latest string, loading bool, fetchErr string, wid
 	}
 	boxH := 10
 
-	tagline := styleMuted.Render("GitHub Pulse / Pane — CWD-aware GitHub dashboard")
+	tagline := styleMuted.Render("GitHub Pulse (ghp) — CWD-aware GitHub dashboard")
 	verStr := version
 	if verStr == "" {
 		verStr = "dev"
@@ -180,7 +180,7 @@ func renderAboutPopup(version, latest string, loading bool, fetchErr string, wid
 
 	body := fmt.Sprintf("\n  %s\n\n  %s\n  %s\n  %s\n\n  %s", tagline, verLine, latestLine, repoLine, styleMuted.Render("esc / q / enter to close"))
 
-	pane := renderTitledPane("About ghp", "ESC close", body, boxW, boxH, true)
+	pane := renderTitledPane(styleAccent.Render("About GitHub Pulse"), styleMuted.Render("esc close"), body, boxW, boxH, true)
 	w := width
 	if w < 1 {
 		w = 1

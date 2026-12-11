@@ -1,6 +1,6 @@
-# ghp (*GitHub Pulse / Pane*)
+# GitHub Pulse (`ghp`)
 
-`ghp` is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests, pull requests waiting for your review across all repositories, and your assigned issues via the `gh` CLI with local caching and a persistent config file.
+**GitHub Pulse** (`ghp`) is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests (open, draft, merged, closed, with review & CI check badges), pull requests waiting for your review across all repositories, and your assigned issues via the `gh` CLI with local caching and a persistent config file.
 
 ---
 
