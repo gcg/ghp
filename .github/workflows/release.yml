@@ -124,11 +124,14 @@ jobs:
             exit 0
           fi
 
-          TAP_HEADER=$(echo -n "x-access-token:${HOMEBREW_TAP_TOKEN}" | base64)
-          git -c http.https://github.com/.extraheader="Authorization: basic ${TAP_HEADER}" \
-            clone https://github.com/gcg/homebrew-tap.git tap-repo
+          auth_header="Authorization: basic $(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="$auth_header"
+          tap_dir="tap-repo"
+          git clone --depth 1 https://github.com/gcg/homebrew-tap.git "$tap_dir"
 
-          cd tap-repo
+          cd "$tap_dir"
           mkdir -p Formula
 
           ../scripts/render-homebrew-formula.sh "$TAG" ../dist/checksums.txt > Formula/ghp.rb
