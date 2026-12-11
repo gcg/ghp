@@ -19,6 +19,7 @@ docs/                    # TUI screenshots
 
 ## Go & Charm Conventions
 
+- **Dependencies:** Always start with the most recent stable version when adding or picking up a dependency (Go modules, GitHub Actions, CLI tools, etc.) unless the user explicitly specifies otherwise. Use `make outdated` and `make update` to check and refresh Go dependencies.
 - **Testability first:** Keep CLI entrypoints, subcommands, and `gh`/`git` execution injectable (e.g., `run(args []string, stdout, stderr io.Writer) int` and a command runner interface) and write table-driven tests using `t.TempDir()`. Never shell out to real `gh` or hit the network in unit tests.
 - **GitHub & `gh` CLI contract:**
   - Fetch data exclusively through the local `gh` CLI (reusing the user's existing `gh auth` session; never manage GitHub tokens directly).
