@@ -21,6 +21,7 @@ func TestRenderTitledPaneWidth(t *testing.T) {
 		{"narrow 60x10", "RECENT PRS", "3", "some body content", 60, 10, false},
 		{"wide 120x20", "WAITING FOR REVIEW", "5", "wide body content here", 120, 20, true},
 		{"unicode cjk narrow 60x10", "日本語タイトル 🚀", "12345", "CJK body 測試日本語", 60, 10, false},
+		{"very narrow 30x10 with long title", "VERY LONG TITLE THAT SHOULD TRUNCATE SAFELY", "meta", "body", 30, 10, true},
 	}
 
 	for _, tt := range tests {
@@ -34,6 +35,9 @@ func TestRenderTitledPaneWidth(t *testing.T) {
 				w := lipgloss.Width(line)
 				if w != tt.width {
 					t.Errorf("line %d width = %d, expected %d (line: %q)", i, w, tt.width, line)
+				}
+				if i == 0 && !strings.HasSuffix(strings.TrimSpace(line), "╮") {
+					t.Errorf("top border line does not end with '╮': %q", line)
 				}
 			}
 		})
@@ -77,11 +81,11 @@ func TestLabelHexStyle(t *testing.T) {
 	styleLight := labelHexStyle("ffffff", false)
 	styleInvalid := labelHexStyle("invalid", true)
 
-	if styleDark.GetForeground() == lipgloss.Color("") {
-		t.Errorf("expected color for dark label hex")
+	if styleDark.GetForeground() == lipgloss.Color("#000000") {
+		t.Errorf("expected dark label hex '000000' to be lightened from pure black")
 	}
-	if styleLight.GetForeground() == lipgloss.Color("") {
-		t.Errorf("expected color for light label hex")
+	if styleLight.GetForeground() == lipgloss.Color("#ffffff") {
+		t.Errorf("expected light label hex 'ffffff' to be darkened from pure white")
 	}
 	if styleInvalid.GetForeground() == lipgloss.Color("") {
 		t.Errorf("expected fallback muted color for invalid hex")
@@ -158,7 +162,6 @@ func TestRenderDashboardBodyWidthAndUnicode(t *testing.T) {
 			}
 		}
 
-		// Also wrap inside titled pane
 		pane := renderTitledPane("DASHBOARD", "ghp", strings.Join(lines, "\n"), width, len(lines)+2, true)
 		paneLines := strings.Split(pane, "\n")
 		for i, pl := range paneLines {

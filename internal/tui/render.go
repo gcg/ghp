@@ -212,7 +212,7 @@ func renderReviewRow(pr model.PullRequest, width int, darkBg bool) string {
 
 	authorStr := styleMuted.Render("@" + pr.Author)
 	fixedPrefixWidth := ansi.StringWidth(pr.Repository) + 1 + ansi.StringWidth(stateSym) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", pr.Number)) + 1
-	fixedSuffixWidth := ansi.StringWidth("@" + pr.Author)
+	fixedSuffixWidth := 1 + ansi.StringWidth("@"+pr.Author)
 
 	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
 	if titleBudget < 5 {
@@ -262,7 +262,7 @@ func renderIssueRow(issue model.Issue, width int, darkBg bool) string {
 
 	authorStr := styleMuted.Render("@" + issue.Author)
 	fixedPrefixWidth := ansi.StringWidth(icon) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", issue.Number)) + 1
-	fixedSuffixWidth := chipsTextW + ansi.StringWidth("@"+issue.Author)
+	fixedSuffixWidth := chipsTextW + 1 + ansi.StringWidth("@"+issue.Author)
 
 	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
 	if titleBudget < 5 {

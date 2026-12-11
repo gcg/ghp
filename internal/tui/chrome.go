@@ -21,8 +21,7 @@ func renderTitledPane(leftTitle, rightMeta, body string, width, height int, focu
 
 	innerW := width - 2
 	innerH := height - 2
-
-	maxTitleW := innerW - 2
+	maxTitleW := innerW - 3
 	if maxTitleW < 1 {
 		maxTitleW = 1
 	}
@@ -33,6 +32,16 @@ func renderTitledPane(leftTitle, rightMeta, body string, width, height int, focu
 		remW := maxTitleW - ansi.StringWidth(leftPart)
 		if remW > 2 {
 			rightPart = " " + ansi.Truncate(rightMeta, remW-2, "…") + " "
+		}
+	}
+
+	if leftPart != "" && rightPart != "" {
+		for ansi.StringWidth(leftPart)+ansi.StringWidth(rightPart)+1 > innerW && ansi.StringWidth(leftPart) > 5 {
+			tlen := ansi.StringWidth(leftPart) - 3
+			if tlen < 3 {
+				tlen = 3
+			}
+			leftPart = " " + ansi.Truncate(leftTitle, tlen, "…") + " "
 		}
 	}
 
