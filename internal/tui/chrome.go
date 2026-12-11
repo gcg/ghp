@@ -22,10 +22,18 @@ func renderTitledPane(leftTitle, rightMeta, body string, width, height int, focu
 	innerW := width - 2
 	innerH := height - 2
 
-	leftPart := " " + leftTitle + " "
+	maxTitleW := innerW - 2
+	if maxTitleW < 1 {
+		maxTitleW = 1
+	}
+
+	leftPart := " " + ansi.Truncate(leftTitle, maxTitleW, "…") + " "
 	rightPart := ""
 	if rightMeta != "" {
-		rightPart = " " + rightMeta + " "
+		remW := maxTitleW - ansi.StringWidth(leftPart)
+		if remW > 2 {
+			rightPart = " " + ansi.Truncate(rightMeta, remW-2, "…") + " "
+		}
 	}
 
 	dashLen := innerW - ansi.StringWidth(leftPart) - ansi.StringWidth(rightPart)

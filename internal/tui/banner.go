@@ -72,15 +72,14 @@ func RenderBanner(label string, maxWidth int) []string {
 	s3 := strings.TrimRight(l3.String(), " ")
 
 	maxW := ansi.StringWidth(s1)
-	if maxW > maxWOf(s2) {
-		maxW = maxWOf(s2)
+	if w2 := ansi.StringWidth(s2); w2 > maxW {
+		maxW = w2
 	}
-	if maxW > maxWOf(s3) {
-		maxW = maxWOf(s3)
+	if w3 := ansi.StringWidth(s3); w3 > maxW {
+		maxW = w3
 	}
 
 	if maxW > maxWidth || maxWidth < 10 {
-		// Fallback to compact rounded box or single line
 		if maxWidth < 5 {
 			return []string{ansi.Truncate(label, maxWidth, "")}
 		}
@@ -96,8 +95,4 @@ func RenderBanner(label string, maxWidth int) []string {
 	}
 
 	return []string{s1, s2, s3}
-}
-
-func maxWOf(s string) int {
-	return ansi.StringWidth(s)
 }

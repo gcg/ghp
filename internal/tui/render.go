@@ -50,17 +50,20 @@ func SelectableItems(snap model.Snapshot) []SelectableItem {
 }
 
 func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg bool) (lines []string, itemLineMap []int) {
-	// 1. Banner & Subtitle
+	contentWidth := width - 2
+	if contentWidth < 10 {
+		contentWidth = width
+	}
+
 	repoLabel := "GHP"
 	if snap.RepoContext.Owner != "" && snap.RepoContext.Name != "" {
 		repoLabel = snap.RepoContext.Owner + "/" + snap.RepoContext.Name
 	}
-	bannerLines := RenderBanner(repoLabel, width)
+	bannerLines := RenderBanner(repoLabel, contentWidth)
 	for _, bl := range bannerLines {
 		lines = append(lines, centerText(bl, width))
 	}
 
-	// Subtitle parts: owner/repo   branch ↑ahead ↓behind #branchPR
 	var subParts []string
 	if snap.RepoContext.IsGitRepo {
 		bInfo := snap.RepoContext.Branch
@@ -73,27 +76,30 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 		subLine := strings.Join(subParts, "   ")
 		lines = append(lines, centerText(subLine, width))
 	}
-	lines = append(lines, "") // blank separator
+	lines = append(lines, "")
 
 	globalItemIdx := 0
 
-	// Helper to check if item is selected
 	isSelected := func(idx int) bool {
 		return idx == selectedIdx
 	}
 
-	// Helper to add row
 	addRow := func(section string, rowText string, url string, isSel bool) {
 		cursor := "  "
 		if isSel {
 			cursor = styleAccent.Render("▸ ")
 		}
+		rowFull := cursor + rowText
+		if ansi.StringWidth(rowFull) > width {
+			rowFull = ansi.Truncate(rowFull, width, "")
+		} else if pad := width - ansi.StringWidth(rowFull); pad > 0 {
+			rowFull += strings.Repeat(" ", pad)
+		}
 		itemLineMap = append(itemLineMap, len(lines))
-		lines = append(lines, cursor+rowText)
+		lines = append(lines, rowFull)
 		globalItemIdx++
 	}
 
-	// 2. Recent PRs Section
 	if snap.RepoContext.IsGitRepo {
 		header := fmt.Sprintf("RECENT PRS (%d)", len(snap.RecentPRs))
 		lines = append(lines, styleSection.Render(header))
@@ -104,14 +110,13 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 		} else {
 			for _, pr := range snap.RecentPRs {
 				isSel := isSelected(globalItemIdx)
-				rowStr := renderPRRow(pr, width, darkBg)
+				rowStr := renderPRRow(pr, contentWidth, darkBg)
 				addRow("recentPRs", rowStr, pr.URL, isSel)
 			}
 		}
 		lines = append(lines, "")
 	}
 
-	// 3. Waiting For Review Section
 	reviewHeader := fmt.Sprintf("WAITING FOR REVIEW (%d)", len(snap.WaitingForReview))
 	lines = append(lines, styleSection.Render(reviewHeader))
 	if snap.ReviewsErr != "" {
@@ -121,13 +126,12 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 	} else {
 		for _, pr := range snap.WaitingForReview {
 			isSel := isSelected(globalItemIdx)
-			rowStr := renderReviewRow(pr, width, darkBg)
+			rowStr := renderReviewRow(pr, contentWidth, darkBg)
 			addRow("waitingForReview", rowStr, pr.URL, isSel)
 		}
 	}
 	lines = append(lines, "")
 
-	// 4. Assigned Issues Section
 	showIssues := snap.RepoContext.IsGitRepo || strings.TrimSpace(snap.RepoContext.Name) != "" || len(snap.AssignedIssues) > 0
 	if showIssues {
 		issueTitle := fmt.Sprintf("ASSIGNED ISSUES (%d)", len(snap.AssignedIssues))
@@ -139,7 +143,7 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 		} else {
 			for _, issue := range snap.AssignedIssues {
 				isSel := isSelected(globalItemIdx)
-				rowStr := renderIssueRow(issue, width, darkBg)
+				rowStr := renderIssueRow(issue, contentWidth, darkBg)
 				addRow("assignedIssues", rowStr, issue.URL, isSel)
 			}
 		}
@@ -162,9 +166,6 @@ func renderPRRow(pr model.PullRequest, width int, darkBg bool) string {
 		stateStyle = styleDanger
 	}
 
-	numStr := hyperlink(pr.URL, fmt.Sprintf("#%d", pr.Number))
-	titleStr := hyperlink(pr.URL, pr.Title)
-
 	badges := ""
 	if pr.ReviewDecision == "APPROVED" {
 		badges += " " + styleSuccess.Render("✓")
@@ -181,6 +182,17 @@ func renderPRRow(pr model.PullRequest, width int, darkBg bool) string {
 	}
 
 	authorStr := styleMuted.Render("@" + pr.Author)
+	fixedPrefixWidth := ansi.StringWidth(stateSym) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", pr.Number)) + 1
+	fixedSuffixWidth := ansi.StringWidth(badges) + 1 + ansi.StringWidth("@"+pr.Author)
+
+	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
+	if titleBudget < 5 {
+		titleBudget = 5
+	}
+	truncTitle := ansi.Truncate(pr.Title, titleBudget, "…")
+
+	numStr := hyperlink(pr.URL, fmt.Sprintf("#%d", pr.Number))
+	titleStr := hyperlink(pr.URL, truncTitle)
 
 	leftContent := fmt.Sprintf("%s %s %s%s", stateStyle.Render(stateSym), numStr, titleStr, badges)
 	rightContent := authorStr
@@ -198,9 +210,18 @@ func renderReviewRow(pr model.PullRequest, width int, darkBg bool) string {
 		stateStyle = styleMuted
 	}
 
-	numStr := hyperlink(pr.URL, fmt.Sprintf("#%d", pr.Number))
-	titleStr := hyperlink(pr.URL, pr.Title)
 	authorStr := styleMuted.Render("@" + pr.Author)
+	fixedPrefixWidth := ansi.StringWidth(pr.Repository) + 1 + ansi.StringWidth(stateSym) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", pr.Number)) + 1
+	fixedSuffixWidth := ansi.StringWidth("@" + pr.Author)
+
+	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
+	if titleBudget < 5 {
+		titleBudget = 5
+	}
+	truncTitle := ansi.Truncate(pr.Title, titleBudget, "…")
+
+	numStr := hyperlink(pr.URL, fmt.Sprintf("#%d", pr.Number))
+	titleStr := hyperlink(pr.URL, truncTitle)
 
 	leftContent := fmt.Sprintf("%s %s %s %s", repoStr, stateStyle.Render(stateSym), numStr, titleStr)
 	rightContent := authorStr
@@ -223,24 +244,37 @@ func renderIssueRow(issue model.Issue, width int, darkBg bool) string {
 		iconStyle = styleDanger
 	}
 
-	numStr := hyperlink(issue.URL, fmt.Sprintf("#%d", issue.Number))
-	titleStr := hyperlink(issue.URL, issue.Title)
-
 	var labelChips []string
+	chipsTextW := 0
 	for i, lbl := range issue.Labels {
 		if i >= 2 {
 			break
 		}
 		lStyle := labelHexStyle(lbl.Color, darkBg)
-		labelChips = append(labelChips, lStyle.Render("["+lbl.Name+"]"))
+		chipText := "[" + lbl.Name + "]"
+		labelChips = append(labelChips, lStyle.Render(chipText))
+		chipsTextW += ansi.StringWidth(chipText) + 1
 	}
 	chipsStr := ""
 	if len(labelChips) > 0 {
 		chipsStr = " " + strings.Join(labelChips, " ")
 	}
 
+	authorStr := styleMuted.Render("@" + issue.Author)
+	fixedPrefixWidth := ansi.StringWidth(icon) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", issue.Number)) + 1
+	fixedSuffixWidth := chipsTextW + ansi.StringWidth("@"+issue.Author)
+
+	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
+	if titleBudget < 5 {
+		titleBudget = 5
+	}
+	truncTitle := ansi.Truncate(issue.Title, titleBudget, "…")
+
+	numStr := hyperlink(issue.URL, fmt.Sprintf("#%d", issue.Number))
+	titleStr := hyperlink(issue.URL, truncTitle)
+
 	leftContent := fmt.Sprintf("%s %s %s%s", iconStyle.Render(icon), numStr, titleStr, chipsStr)
-	rightContent := styleMuted.Render("@" + issue.Author)
+	rightContent := authorStr
 
 	return layoutRow(leftContent, rightContent, width)
 }
@@ -258,16 +292,22 @@ func layoutRow(left, right string, width int) string {
 	leftW := ansi.StringWidth(left)
 	rightW := ansi.StringWidth(right)
 	avail := width - rightW - 1
-	if avail < 10 {
-		avail = 10
+	if avail < 2 {
+		avail = 2
 	}
 	if leftW > avail {
 		left = ansi.Truncate(left, avail, "…")
 		leftW = ansi.StringWidth(left)
 	}
 	spaces := width - leftW - rightW
-	if spaces < 1 {
-		spaces = 1
+	if spaces < 0 {
+		spaces = 0
+		left = ansi.Truncate(left, width-rightW, "…")
+		leftW = ansi.StringWidth(left)
+		spaces = width - leftW - rightW
+		if spaces < 0 {
+			spaces = 0
+		}
 	}
 	return left + strings.Repeat(" ", spaces) + right
 }

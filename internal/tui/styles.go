@@ -36,32 +36,37 @@ func labelHexStyle(hex string, darkBg bool) lipgloss.Style {
 	if darkBg {
 		sum := r + g + b
 		if sum < 150 {
-			factor := 150.0 / float64(sum+1)
-			r = int(float64(r) * factor)
-			g = int(float64(g) * factor)
-			b = int(float64(b) * factor)
-			if r > 255 {
-				r = 255
-			}
-			if g > 255 {
-				g = 255
-			}
-			if b > 255 {
-				b = 255
-			}
+			r = addInt(r, 90)
+			g = addInt(g, 90)
+			b = addInt(b, 90)
 		}
 	} else {
 		sum := r + g + b
 		if sum > 560 {
-			factor := 560.0 / float64(sum)
-			r = int(float64(r) * factor)
-			g = int(float64(g) * factor)
-			b = int(float64(b) * factor)
+			r = subInt(r, 90)
+			g = subInt(g, 90)
+			b = subInt(b, 90)
 		}
 	}
 
 	colHex := hexRGBToString(r, g, b)
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(colHex))
+}
+
+func addInt(v, delta int) int {
+	v += delta
+	if v > 255 {
+		return 255
+	}
+	return v
+}
+
+func subInt(v, delta int) int {
+	v -= delta
+	if v < 0 {
+		return 0
+	}
+	return v
 }
 
 var repoColorPalette = []string{"2", "3", "4", "5", "6", "12", "13", "14"}
