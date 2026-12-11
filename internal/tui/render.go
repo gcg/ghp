@@ -202,9 +202,9 @@ func prStatusMeta(pr model.PullRequest) (sym string, stStyle lipgloss.Style, tag
 	case pr.IsDraft:
 		return "◌", styleMuted, "DRAFT "
 	case pr.State == "MERGED":
-		return "✔", stylePurple, "MERGED"
+		return "✓", stylePurple, "MERGED"
 	case pr.State == "CLOSED":
-		return "✕", styleDanger, "CLOSED"
+		return "×", styleDanger, "CLOSED"
 	default:
 		return "●", styleSuccess, "OPEN  "
 	}
@@ -217,7 +217,7 @@ func reviewStatusMeta(pr model.PullRequest) (sym string, stStyle lipgloss.Style,
 	case pr.ReviewDecision == "APPROVED":
 		return "✓", styleSuccess, true
 	case pr.ReviewDecision == "CHANGES_REQUESTED":
-		return "✗", styleDanger, false
+		return "×", styleDanger, false
 	default:
 		return "●", styleWarn, false
 	}
@@ -228,9 +228,9 @@ func checkBadge(cs model.CheckState) string {
 	case model.CheckSuccess:
 		return " " + styleSuccess.Render("✓")
 	case model.CheckFailure:
-		return " " + styleDanger.Render("✗")
+		return " " + styleDanger.Render("×")
 	case model.CheckPending:
-		return " " + styleWarn.Render("◔")
+		return " " + styleWarn.Render("○")
 	default:
 		return ""
 	}
@@ -295,7 +295,7 @@ func renderPRRow(pr model.PullRequest, numCol, width int, isSel bool) string {
 	if pr.ReviewDecision == "APPROVED" {
 		badges += " " + styleSuccess.Render("✓")
 	} else if pr.ReviewDecision == "CHANGES_REQUESTED" {
-		badges += " " + styleDanger.Render("✗")
+		badges += " " + styleDanger.Render("×")
 	}
 	badges += checkBadge(pr.CheckState)
 
