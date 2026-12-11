@@ -286,3 +286,28 @@ func TestAppModalsAndSettingsIntegration(t *testing.T) {
 		t.Fatal("expected stale autoRefreshMsg to be ignored")
 	}
 }
+
+func TestAppNilStoreSettingsModal(t *testing.T) {
+	client := gh.NewClient(mockGHRunner{})
+	app := NewApp(AppOptions{
+		CWD:     ".",
+		Version: "v1.0.0",
+		Store:   nil,
+		Client:  client,
+	})
+	app.width = 100
+	app.height = 30
+
+	// Open settings with nil store
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if app.modal != modalSettings {
+		t.Fatal("expected modalSettings")
+	}
+
+	// Save settings with nil store (should not panic)
+	updApp, _ := app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	a := updApp.(*App)
+	if a.modal != modalNone {
+		t.Fatal("expected modalNone after saving with nil store")
+	}
+}

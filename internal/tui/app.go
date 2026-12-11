@@ -284,7 +284,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if rKey == "" {
 				rKey = "default"
 			}
-			oldCfg, _ := a.store.LoadConfig()
+			oldCfg := store.DefaultConfig()
+			if a.store != nil {
+				if c, err := a.store.LoadConfig(); err == nil {
+					oldCfg = c
+				}
+			}
 			oldIssuesRepo := ""
 			if a.store != nil {
 				oldIssuesRepo = a.store.ResolveIssuesRepo(rKey)
@@ -297,7 +302,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					a.modal = modalNone
 				} else if sm.Saved() {
 					a.modal = modalNone
-					newCfg, _ := a.store.LoadConfig()
+					newCfg := store.DefaultConfig()
+					if a.store != nil {
+						if c, err := a.store.LoadConfig(); err == nil {
+							newCfg = c
+						}
+					}
 					newIssuesRepo := ""
 					if a.store != nil {
 						newIssuesRepo = a.store.ResolveIssuesRepo(rKey)
