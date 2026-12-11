@@ -39,7 +39,7 @@ func NewSettingsModel(st *store.Store, repoKey string) SettingsModel {
 	}
 
 	ti := textinput.New()
-	ti.Placeholder = "(current repo, e.g. Poltio/issues)"
+	ti.Placeholder = "(current repo, e.g. org/repo)"
 	ti.CharLimit = 128
 	ti.Width = 36
 	ti.PlaceholderStyle = styleMuted

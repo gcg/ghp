@@ -74,8 +74,8 @@ ghp
 ```yaml
 refresh_interval: 5m
 repos:
-  Poltio/api1:
-    issues_repo: Poltio/issues
+  org/app:
+    issues_repo: org/issues
 ```
 
 You can edit settings directly inside the TUI via the in-app settings screen (`s` or `,`) without editing files manually.

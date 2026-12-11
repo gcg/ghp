@@ -203,11 +203,11 @@ func TestRenderNonGitHidesAssignedIssuesAndShowsIssuesRepoHeader(t *testing.T) {
 				Path:      "/tmp/somedir",
 				IsGitRepo: false,
 			},
-			IssuesRepo: "Poltio/issues",
+			IssuesRepo: "acme/issues",
 		}
 		lines, _ := renderDashboardBody(snap, 0, 80, true)
 		joined := strings.Join(lines, "\n")
-		if !strings.Contains(joined, "ASSIGNED ISSUES · Poltio/issues (0)") {
+		if !strings.Contains(joined, "ASSIGNED ISSUES · acme/issues (0)") {
 			t.Fatalf("expected header with IssuesRepo, got:\n%s", joined)
 		}
 	})
@@ -299,7 +299,7 @@ func TestBannerNoUnderscoresInBlockFont(t *testing.T) {
 			}
 		}
 	}
-	for _, label := range []string{"GCG/GHP", "POLTIO/API1", "0689CQSO"} {
+	for _, label := range []string{"GCG/GHP", "ACME/API1", "0689CQSO"} {
 		lines := RenderBanner(label, 120)
 		joined := strings.Join(lines, "\n")
 		if strings.Contains(joined, "_") {
@@ -317,7 +317,7 @@ func TestRedesignLayoutAndStatusTags(t *testing.T) {
 			{Number: 1, Title: "Draft PR", State: "OPEN", IsDraft: true, Author: "gcg", URL: "https://github.com/gcg/ghp/pull/1"},
 		},
 		WaitingForReview: []model.PullRequest{
-			{Number: 1554, Title: "Promo badge", Repository: "Poltio/widget", Author: "onurhan", URL: "https://github.com/Poltio/widget/pull/1554"},
+			{Number: 1554, Title: "Promo badge", Repository: "acme/widget", Author: "alice", URL: "https://github.com/acme/widget/pull/1554"},
 		},
 	}
 
@@ -328,8 +328,8 @@ func TestRedesignLayoutAndStatusTags(t *testing.T) {
 			t.Errorf("expected dashboard body to contain %q", want)
 		}
 	}
-	if strings.Contains(ansi.Strip(joined), "Poltio/widget") {
-		t.Errorf("expected short repo name 'widget' instead of 'Poltio/widget' in visible review row")
+	if strings.Contains(ansi.Strip(joined), "acme/widget") {
+		t.Errorf("expected short repo name 'widget' instead of 'acme/widget' in visible review row")
 	}
 
 	pane := renderTitledPane("GitHub Pulse", "synced 2s ago", joined, 100, 24, true)

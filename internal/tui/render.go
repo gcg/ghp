@@ -418,25 +418,14 @@ func renderIssueRow(issue model.Issue, numCol, width int, darkBg, isSel bool) st
 		labelChips = append(labelChips, lStyle.Render(chipText))
 		chipsTextW += ansi.StringWidth(chipText) + 1
 	}
-	chipsStr := ""
-	if len(labelChips) > 0 {
-		chipsStr = " " + strings.Join(labelChips, " ")
-	}
-
-	author := sanitizeSingleLine(issue.Author)
+	chipsStr := strings.Join(labelChips, " ")
 	title := sanitizeSingleLine(issue.Title)
-	authorPlain := ""
-	authorStr := ""
-	if author != "" {
-		authorPlain = "@" + author
-		authorStr = styleMuted.Render(authorPlain)
-	}
 
 	numPlain := padRight(fmt.Sprintf("#%d", issue.Number), numCol)
 	fixedPrefixWidth := ansi.StringWidth(icon) + 1 + ansi.StringWidth(numPlain) + 1
-	fixedSuffixWidth := chipsTextW
-	if authorPlain != "" {
-		fixedSuffixWidth += 1 + ansi.StringWidth(authorPlain)
+	fixedSuffixWidth := 0
+	if chipsTextW > 0 {
+		fixedSuffixWidth = chipsTextW + 1
 	}
 
 	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
@@ -453,8 +442,8 @@ func renderIssueRow(issue model.Issue, numCol, width int, darkBg, isSel bool) st
 	numStr := hyperlink(issue.URL, iconStyle.Render(numPlain))
 	titleStr := hyperlink(issue.URL, titleStyle.Render(truncTitle))
 
-	leftContent := fmt.Sprintf("%s %s %s%s", iconStyle.Render(icon), numStr, titleStr, chipsStr)
-	return layoutRow(leftContent, authorStr, width)
+	leftContent := fmt.Sprintf("%s %s %s", iconStyle.Render(icon), numStr, titleStr)
+	return layoutRow(leftContent, chipsStr, width)
 }
 
 func sanitizeSingleLine(s string) string {
