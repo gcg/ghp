@@ -1,28 +1,51 @@
 package tui
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/gcg/ghp/internal/gh"
 	"github.com/gcg/ghp/internal/model"
+	"github.com/gcg/ghp/internal/store"
 )
 
-func TestBrowserOpener(t *testing.T) {
+type mockGHRunner struct {
+	stdout []byte
+	stderr []byte
+	err    error
+}
+
+func (m mockGHRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+	if m.err != nil {
+		return nil, m.stderr, m.err
+	}
+	if len(m.stdout) == 0 {
+		return []byte("[]"), nil, nil
+	}
+	return m.stdout, m.stderr, nil
+}
+
+func TestDefaultBrowserOpener(t *testing.T) {
 	err := DefaultBrowserOpener("invalid-url")
 	if err == nil {
 		t.Fatal("expected error for invalid url, got nil")
 	}
 
-	err = DefaultBrowserOpener("https://github.com")
-	// On headless tests without browser or unsupported platform, we just test validation or execution
-	_ = err
+	err = DefaultBrowserOpener("")
+	if err == nil {
+		t.Fatal("expected error for empty url, got nil")
+	}
 }
 
-func TestAppInitAndRender(t *testing.T) {
-	snap := model.Snapshot{
-		LastRefreshed: time.Now().Add(-5 * time.Second),
+func TestAppComprehensive(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.New(tmpDir, tmpDir)
+
+	initialSnap := model.Snapshot{
+		LastRefreshed: time.Now().Add(-10 * time.Second),
 		RepoContext: model.RepoContext{
 			IsGitRepo: true,
 			Owner:     "gcg",
@@ -30,49 +53,135 @@ func TestAppInitAndRender(t *testing.T) {
 			Branch:    "main",
 		},
 		RecentPRs: []model.PullRequest{
-			{Number: 1, Title: "Test PR", URL: "https://github.com/gcg/ghp/pull/1", Author: "gcg", State: "OPEN"},
+			{Number: 1, Title: "Recent PR 1", URL: "https://github.com/gcg/ghp/pull/1", Author: "gcg", State: "OPEN"},
 		},
+		WaitingForReview: []model.PullRequest{
+			{Number: 2, Title: "Review PR 2", URL: "https://github.com/gcg/ghp/pull/2", Author: "alice", State: "OPEN", Repository: "gcg/other"},
+		},
+		AssignedIssues: []model.Issue{
+			{Number: 3, Title: "Issue 3", URL: "https://github.com/gcg/ghp/issues/3", Author: "bob"},
+		},
+	}
+
+	client := gh.NewClient(mockGHRunner{})
+	repoCtx := client.DetectRepo(context.Background(), ".")
+	repoKey := repoCtx.Owner + "/" + repoCtx.Name
+	if repoKey == "/" {
+		repoKey = "default"
+	}
+
+	_ = st.SaveCache(repoKey, initialSnap)
+	_ = st.SaveCache("default", initialSnap)
+
+	var openedURL string
+	openBrowser := func(url string) error {
+		openedURL = url
+		return nil
 	}
 
 	app := NewApp(AppOptions{
 		CWD:         ".",
 		Version:     "v1.0.0",
-		OpenBrowser: func(url string) error { return nil },
+		Store:       st,
+		Client:      client,
+		OpenBrowser: openBrowser,
 		Now:         func() time.Time { return time.Now() },
 	})
-	app.snap = snap
 
-	// Test small screen guard
+	// 1. Test cached snapshot loaded immediately on NewApp
+	if len(app.snap.RecentPRs) != 1 || app.snap.RecentPRs[0].Title != "Recent PR 1" {
+		t.Fatalf("expected cached snapshot loaded immediately, got %v", app.snap)
+	}
+
+	// 2. Test Init returns async refresh cmd & ticker
+	cmd := app.Init()
+	if cmd == nil {
+		t.Fatal("expected Init() to return commands batch")
+	}
+
+	// 3. Test terminal too small guard (< 40x10)
 	app.width = 30
 	app.height = 5
 	view := app.View()
-	if view == "" || len(view) < 10 {
+	if !contains(view, "Terminal too small") {
 		t.Fatalf("expected terminal too small warning, got: %q", view)
 	}
 
-	// Test normal screen
-	app.width = 100
+	// Set normal terminal size
+	app.width = 120
 	app.height = 30
 	view = app.View()
-	if !contains(view, "RECENT PRS") || !contains(view, "Test PR") {
-		t.Fatalf("expected dashboard view with RECENT PRS and Test PR, got: %q", view)
+	if !contains(view, "RECENT PRS") || !contains(view, "WAITING FOR REVIEW") || !contains(view, "ASSIGNED ISSUES") {
+		t.Fatalf("expected all 3 sections in View(), got: %q", view)
 	}
 
-	// Test navigation (j / k / g / G)
+	// 4. Test scrolling (j, k, g, G, pgdown, pgup, wheel)
 	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyHome})
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyEnd})
-
-	// Test open browser via 'o' or Enter
-	opened := false
-	app.openBrowser = func(url string) error {
-		opened = true
-		return nil
+	if app.selectedIdx != 1 {
+		t.Fatalf("expected selectedIdx to be 1 after 'j', got %d", app.selectedIdx)
 	}
+
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+	if app.selectedIdx != 0 {
+		t.Fatalf("expected selectedIdx to be 0 after 'k', got %d", app.selectedIdx)
+	}
+
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyEnd})
+	if app.selectedIdx != 2 {
+		t.Fatalf("expected selectedIdx to be 2 (last item), got %d", app.selectedIdx)
+	}
+
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyHome})
+	if app.selectedIdx != 0 || app.scrollY != 0 {
+		t.Fatalf("expected selectedIdx and scrollY to be 0 after home, got %d, %d", app.selectedIdx, app.scrollY)
+	}
+
+	// Mouse wheel scrolling
+	_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Y: 10})
+	_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, Y: 10})
+
+	// 5. Test opening browser via 'o', Enter, and mouse double click
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
+	if openedURL != "https://github.com/gcg/ghp/pull/1" {
+		t.Fatalf("expected browser opened for recent pr 1, got %q", openedURL)
+	}
+
 	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if !opened {
-		t.Fatal("expected openBrowser to be called on Enter")
+	if openedURL != "https://github.com/gcg/ghp/pull/1" {
+		t.Fatalf("expected browser opened on Enter, got %q", openedURL)
+	}
+
+	// Mouse double click test
+	_, itemLineMap := renderDashboardBody(app.snap, app.selectedIdx, app.bodyWidth(), app.darkBg)
+	if len(itemLineMap) > 0 {
+		targetY := itemLineMap[0] + 1 - app.scrollY
+		_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Y: targetY})
+		_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, Y: targetY})
+		if openedURL != "https://github.com/gcg/ghp/pull/1" {
+			t.Fatalf("expected browser opened on mouse double click, got %q", openedURL)
+		}
+	}
+
+	// 6. Test manual refresh 'r'
+	_, refCmd := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	if refCmd == nil || !app.refreshing {
+		t.Fatal("expected 'r' to trigger refresh command and set refreshing=true")
+	}
+
+	// 7. Test fetchedMsg updates snapshot and clamps selectedIdx
+	fetchedSnap := initialSnap
+	fetchedSnap.RecentPRs = []model.PullRequest{fetchedSnap.RecentPRs[0]}
+	app.selectedIdx = 5
+	_, _ = app.Update(fetchedMsg(fetchedSnap))
+	if app.refreshing || app.selectedIdx != 0 {
+		t.Fatalf("expected refreshing=false and selectedIdx clamped to 0, got refreshing=%v, selectedIdx=%d", app.refreshing, app.selectedIdx)
+	}
+
+	// 8. Test ticks (clockTickMsg and autoRefreshMsg)
+	_, _ = app.Update(clockTickMsg(time.Now()))
+	_, autoCmd := app.Update(autoRefreshMsg(time.Now()))
+	if autoCmd == nil || !app.refreshing {
+		t.Fatal("expected autoRefreshMsg to trigger fetch and set refreshing=true")
 	}
 }
 

@@ -105,6 +105,30 @@ func NewApp(opts AppOptions) *App {
 	}
 }
 
+func (a *App) bodyWidth() int {
+	w := a.width - 2
+	if w < 10 {
+		return a.width
+	}
+	return w
+}
+
+func (a *App) bodyHeight() int {
+	h := a.height - 3
+	if h < 1 {
+		return 1
+	}
+	return h
+}
+
+func (a *App) paneHeight() int {
+	h := a.height - 1
+	if h < 3 {
+		return 3
+	}
+	return h
+}
+
 func (a *App) Init() tea.Cmd {
 	cmds := []tea.Cmd{
 		a.fetchSnapshotCmd(),
@@ -155,6 +179,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width = m.Width
 		a.height = m.Height
+		a.clampScroll()
 		return a, nil
 
 	case clockTickMsg:
@@ -187,6 +212,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.snap.RepoContext.Path == "" {
 			a.snap.RepoContext = oldSnap.RepoContext
 		}
+		items := SelectableItems(a.snap)
+		maxIdx := len(items) - 1
+		if maxIdx < 0 {
+			maxIdx = 0
+		}
+		if a.selectedIdx > maxIdx {
+			a.selectedIdx = maxIdx
+		}
+		if a.selectedIdx < 0 {
+			a.selectedIdx = 0
+		}
+		a.ensureVisible()
 		return a, nil
 
 	case clearStatusMsg:
@@ -256,34 +293,39 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if a.scrollY > 0 {
 					a.scrollY--
 				}
+				a.clampScroll()
 				return a, nil
 			} else if m.Button == tea.MouseButtonWheelDown {
 				a.scrollY++
+				a.clampScroll()
 				return a, nil
 			} else if m.Button == tea.MouseButtonLeft {
-				clickedLine := m.Y + a.scrollY
-				_, itemLineMap := renderDashboardBody(a.snap, a.selectedIdx, a.width, a.darkBg)
-				for idx, lNum := range itemLineMap {
-					if lNum == clickedLine {
-						if idx == a.lastClickIdx && now.Sub(a.lastClick) < 400*time.Millisecond {
-							items := SelectableItems(a.snap)
-							if idx < len(items) {
-								url := items[idx].URL
-								a.selectedIdx = idx
-								if url != "" {
-									if err := a.openBrowser(url); err != nil {
-										a.statusMsg = "Failed to open browser: " + err.Error()
-										return a, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return clearStatusMsg{} })
+				paneH := a.paneHeight()
+				if m.Y >= 1 && m.Y <= paneH-2 {
+					clickedLine := (m.Y - 1) + a.scrollY
+					_, itemLineMap := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+					for idx, lNum := range itemLineMap {
+						if lNum == clickedLine {
+							if idx == a.lastClickIdx && now.Sub(a.lastClick) < 400*time.Millisecond {
+								items := SelectableItems(a.snap)
+								if idx < len(items) {
+									url := items[idx].URL
+									a.selectedIdx = idx
+									if url != "" {
+										if err := a.openBrowser(url); err != nil {
+											a.statusMsg = "Failed to open browser: " + err.Error()
+											return a, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return clearStatusMsg{} })
+										}
 									}
 								}
+							} else {
+								a.selectedIdx = idx
+								a.lastClick = now
+								a.lastClickIdx = idx
+								a.ensureVisible()
 							}
-						} else {
-							a.selectedIdx = idx
-							a.lastClick = now
-							a.lastClickIdx = idx
-							a.ensureVisible()
+							break
 						}
-						break
 					}
 				}
 			}
@@ -294,18 +336,28 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (a *App) ensureVisible() {
-	_, itemLineMap := renderDashboardBody(a.snap, a.selectedIdx, a.width, a.darkBg)
+	_, itemLineMap := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
 	if a.selectedIdx < len(itemLineMap) {
 		lineNum := itemLineMap[a.selectedIdx]
-		bodyHeight := a.height - 2
-		if bodyHeight < 1 {
-			bodyHeight = 1
-		}
+		bodyH := a.bodyHeight()
 		if lineNum < a.scrollY {
 			a.scrollY = lineNum
-		} else if lineNum >= a.scrollY+bodyHeight {
-			a.scrollY = lineNum - bodyHeight + 1
+		} else if lineNum >= a.scrollY+bodyH {
+			a.scrollY = lineNum - bodyH + 1
 		}
+	}
+	a.clampScroll()
+}
+
+func (a *App) clampScroll() {
+	lines, _ := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+	bodyH := a.bodyHeight()
+	maxScroll := len(lines) - bodyH
+	if maxScroll < 0 {
+		maxScroll = 0
+	}
+	if a.scrollY > maxScroll {
+		a.scrollY = maxScroll
 	}
 	if a.scrollY < 0 {
 		a.scrollY = 0
@@ -317,27 +369,11 @@ func (a *App) View() string {
 		return fmt.Sprintf("Terminal too small (need at least 40x10), got %dx%d", a.width, a.height)
 	}
 
-	paneH := a.height - 1
-	bodyW := a.width - 2
-	if bodyW < 10 {
-		bodyW = a.width
-	}
+	paneH := a.paneHeight()
+	lines, _ := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+	bodyH := a.bodyHeight()
 
-	lines, _ := renderDashboardBody(a.snap, a.selectedIdx, a.width, a.darkBg)
-
-	bodyHeight := paneH - 2
-	if bodyHeight < 1 {
-		bodyHeight = 1
-	}
-
-	if a.scrollY > len(lines)-bodyHeight {
-		a.scrollY = len(lines) - bodyHeight
-	}
-	if a.scrollY < 0 {
-		a.scrollY = 0
-	}
-
-	endY := a.scrollY + bodyHeight
+	endY := a.scrollY + bodyH
 	if endY > len(lines) {
 		endY = len(lines)
 	}
@@ -346,7 +382,7 @@ func (a *App) View() string {
 	for i := a.scrollY; i < endY; i++ {
 		visibleLines = append(visibleLines, lines[i])
 	}
-	for len(visibleLines) < bodyHeight {
+	for len(visibleLines) < bodyH {
 		visibleLines = append(visibleLines, "")
 	}
 
