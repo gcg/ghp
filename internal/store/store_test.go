@@ -29,6 +29,7 @@ func TestRefreshDuration(t *testing.T) {
 		{"30m", 30 * time.Minute},
 		{"off", 0},
 		{"0", 0},
+		{"-5m", 5 * time.Minute},
 		{"invalid", 5 * time.Minute},
 	}
 
