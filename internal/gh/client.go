@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -25,18 +27,18 @@ func NewClient(r Runner) *Client {
 }
 
 type ghPRRaw struct {
-	Number             int             `json:"number"`
-	Title              string          `json:"title"`
-	URL                string          `json:"url"`
-	State              string          `json:"state"`
-	IsDraft            bool            `json:"isDraft"`
-	Author             jsonAuthor      `json:"author"`
-	HeadRefName        string          `json:"headRefName"`
-	BaseRefName        string          `json:"baseRefName"`
-	Repository         jsonRepo        `json:"repository"`
-	ReviewDecision     string          `json:"reviewDecision"`
-	StatusCheckRollup  jsonCheckRollup `json:"statusCheckRollup"`
-	UpdatedAt          time.Time       `json:"updatedAt"`
+	Number            int             `json:"number"`
+	Title             string          `json:"title"`
+	URL               string          `json:"url"`
+	State             string          `json:"state"`
+	IsDraft           bool            `json:"isDraft"`
+	Author            jsonAuthor      `json:"author"`
+	HeadRefName       string          `json:"headRefName"`
+	BaseRefName       string          `json:"baseRefName"`
+	Repository        jsonRepo        `json:"repository"`
+	ReviewDecision    string          `json:"reviewDecision"`
+	StatusCheckRollup jsonCheckRollup `json:"statusCheckRollup"`
+	UpdatedAt         time.Time       `json:"updatedAt"`
 }
 
 type jsonAuthor struct {
@@ -51,7 +53,7 @@ type jsonRepo struct {
 type jsonCheckRollup struct {
 	State string `json:"state"` // GraphQL rollup state or REST rollup array/object
 	// For REST API (gh pr list --json statusCheckRollup), statusCheckRollup might be a list of objects or a string or object.
-	// Actually gh CLI documentation / github REST API returns statusCheckRollup as an array or object depending on version, 
+	// Actually gh CLI documentation / github REST API returns statusCheckRollup as an array or object depending on version,
 	// but let's handle both or flexible unmarshaling if needed, or parse state.
 }
 
@@ -78,8 +80,8 @@ func (c *jsonCheckRollup) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var arr []struct {
-		State  string `json:"state"`
-		Status string `json:"status"`
+		State      string `json:"state"`
+		Status     string `json:"status"`
 		Conclusion string `json:"conclusion"`
 	}
 	if err := json.Unmarshal(data, &arr); err == nil {
@@ -139,7 +141,7 @@ func reduceCheckState(stateStr string) model.CheckState {
 // FetchRecentPRs fetches open, merged, and closed PRs concurrently, deduplicates by Number (open > merged > closed).
 func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRequest, error) {
 	jsonFields := "number,title,isDraft,author,reviewDecision,state,headRefName,baseRefName,url,statusCheckRollup,updatedAt"
-	
+
 	states := []string{"open", "merged", "closed"}
 	limits := map[string]string{"open": "30", "merged": "5", "closed": "5"}
 
@@ -152,9 +154,13 @@ func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRe
 		go func(idx int, state string) {
 			defer wg.Done()
 			limit := limits[state]
-			stdout, _, err := c.runner.Run(ctx, cwd, "gh", "pr", "list", "--state", state, "--limit", limit, "--json", jsonFields)
+			stdout, stderr, err := c.runner.Run(ctx, cwd, "gh", "pr", "list", "--state", state, "--limit", limit, "--json", jsonFields)
 			if err != nil {
-				errs[idx] = err
+				errMsg := strings.TrimSpace(string(stderr))
+				if errMsg == "" {
+					errMsg = err.Error()
+				}
+				errs[idx] = fmt.Errorf("%s", errMsg)
 				return
 			}
 			var rawList []ghPRRaw
@@ -232,6 +238,17 @@ func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRe
 	for _, pr := range prMap {
 		finalPRs = append(finalPRs, pr)
 	}
+	sort.SliceStable(finalPRs, func(i, j int) bool {
+		pi := statePriority(finalPRs[i].State)
+		pj := statePriority(finalPRs[j].State)
+		if pi != pj {
+			return pi > pj // OPEN (3) > MERGED (2) > CLOSED (1)
+		}
+		if !finalPRs[i].UpdatedAt.Equal(finalPRs[j].UpdatedAt) {
+			return finalPRs[i].UpdatedAt.After(finalPRs[j].UpdatedAt)
+		}
+		return finalPRs[i].Number > finalPRs[j].Number
+	})
 	return finalPRs, nil
 }
 
@@ -239,9 +256,13 @@ func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRe
 func (c *Client) FetchWaitingReviews(ctx context.Context, cwd string) ([]model.PullRequest, error) {
 	query := `query { search(query: "is:pr is:open review-requested:@me", type: ISSUE, first: 20) { nodes { ... on PullRequest { number title url isDraft reviewDecision mergeable updatedAt author { login } repository { name nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`
 
-	stdout, _, err := c.runner.Run(ctx, cwd, "gh", "api", "graphql", "-f", "query="+query)
+	stdout, stderr, err := c.runner.Run(ctx, cwd, "gh", "api", "graphql", "-f", "query="+query)
 	if err != nil {
-		return nil, err
+		errMsg := strings.TrimSpace(string(stderr))
+		if errMsg == "" {
+			errMsg = err.Error()
+		}
+		return nil, fmt.Errorf("%s", errMsg)
 	}
 
 	var resp struct {
@@ -320,44 +341,48 @@ func (c *Client) FetchWaitingReviews(ctx context.Context, cwd string) ([]model.P
 
 // FetchAssignedIssues fetches open issues assigned to the user.
 func (c *Client) FetchAssignedIssues(ctx context.Context, cwd, issuesRepo string) ([]model.Issue, error) {
-	args := []string{"issue", "list", "--state", "open", "--assignee", "@me", "--limit", "15", "--json", "number,title,labels,url,updatedAt,author,repository"}
+	args := []string{"issue", "list", "--state", "open", "--assignee", "@me", "--limit", "15", "--json", "number,title,labels,url,updatedAt,author"}
 	if strings.TrimSpace(issuesRepo) != "" {
 		args = append(args, "-R", issuesRepo)
 	}
 
-	stdout, _, err := c.runner.Run(ctx, cwd, "gh", args...)
+	stdout, stderr, err := c.runner.Run(ctx, cwd, "gh", args...)
 	if err != nil {
-		return nil, err
+		errMsg := strings.TrimSpace(string(stderr))
+		if errMsg == "" {
+			errMsg = err.Error()
+		}
+		return nil, fmt.Errorf("%s", errMsg)
 	}
 
 	var rawList []struct {
-		Number     int            `json:"number"`
-		Title      string         `json:"title"`
-		URL        string         `json:"url"`
-		State      string         `json:"state"`
-		UpdatedAt  time.Time      `json:"updatedAt"`
-		Author     jsonAuthor     `json:"author"`
-		Repository jsonRepo       `json:"repository"`
-		Labels     []model.Label  `json:"labels"`
+		Number    int           `json:"number"`
+		Title     string        `json:"title"`
+		URL       string        `json:"url"`
+		State     string        `json:"state"`
+		UpdatedAt time.Time     `json:"updatedAt"`
+		Author    jsonAuthor    `json:"author"`
+		Labels    []model.Label `json:"labels"`
 	}
 
 	if err := json.Unmarshal(stdout, &rawList); err != nil {
 		return nil, err
 	}
 
+	repoFallback := issuesRepo
+	if repoFallback == "" {
+		repoFallback = filepath.Base(cwd)
+	}
+
 	var issues []model.Issue
 	for _, r := range rawList {
-		repoName := r.Repository.NameWithOwner
-		if repoName == "" {
-			repoName = r.Repository.Name
-		}
 		issues = append(issues, model.Issue{
 			Number:     r.Number,
 			Title:      r.Title,
 			URL:        r.URL,
 			State:      strings.ToUpper(r.State),
 			Author:     r.Author.Login,
-			Repository: repoName,
+			Repository: repoFallback,
 			Labels:     r.Labels,
 			UpdatedAt:  r.UpdatedAt,
 		})

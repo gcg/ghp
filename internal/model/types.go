@@ -53,9 +53,13 @@ type Issue struct {
 
 // RepoContext represents the current working repository context.
 type RepoContext struct {
-	Owner string `json:"owner"`
-	Name  string `json:"name"`
-	Path  string `json:"path"`
+	Owner     string `json:"owner"`
+	Name      string `json:"name"`
+	Path      string `json:"path"`
+	IsGitRepo bool   `json:"isGitRepo"`
+	Branch    string `json:"branch"`
+	Ahead     int    `json:"ahead"`
+	Behind    int    `json:"behind"`
 }
 
 // Snapshot represents a cached dashboard snapshot.
@@ -65,6 +69,9 @@ type Snapshot struct {
 	WaitingForReview []PullRequest `json:"waitingForReview"`
 	AssignedIssues   []Issue       `json:"assignedIssues"`
 	LastRefreshed    time.Time     `json:"lastRefreshed"`
+	PRsErr           string        `json:"prsErr,omitempty"`
+	ReviewsErr       string        `json:"reviewsErr,omitempty"`
+	IssuesErr        string        `json:"issuesErr,omitempty"`
 }
 
 // SortReviews sorts pull requests by review priority:

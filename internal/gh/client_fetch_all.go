@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,10 +16,10 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 	repoCtx := c.DetectRepo(ctx, cwd)
 
 	var (
-		wg      sync.WaitGroup
-		prs     []model.PullRequest
-		reviews []model.PullRequest
-		issues  []model.Issue
+		wg                            sync.WaitGroup
+		prs                           []model.PullRequest
+		reviews                       []model.PullRequest
+		issues                        []model.Issue
 		prsErr, reviewsErr, issuesErr error
 	)
 
@@ -47,7 +48,7 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 	}()
 
 	// 3. Assigned Issues
-	if repoCtx.IsGitRepo || issuesRepo != "" {
+	if repoCtx.IsGitRepo || strings.TrimSpace(issuesRepo) != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -68,7 +69,6 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 		WaitingForReview: reviews,
 		AssignedIssues:   issues,
 		LastRefreshed:    now,
-		FetchedAt:        now,
 	}
 
 	if prsErr != nil {

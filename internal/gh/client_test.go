@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
-)
 
-// fakeRunner removed from client_test.go, using fakeRunner in runner_test.go
+	"github.com/gcg/ghp/internal/model"
+)
 
 func TestDetectRepo_URLs(t *testing.T) {
 	tests := []struct {
@@ -62,19 +62,18 @@ func TestDetectRepo_NonGit(t *testing.T) {
 	}
 }
 
-func TestFetchRecentPRs_Deduplication(t *testing.T) {
+func TestFetchRecentPRs_DeduplicationAndSorting(t *testing.T) {
 	fr := &fakeRunner{
 		fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
-			// check args for state
 			for i, arg := range args {
 				if arg == "--state" && i+1 < len(args) {
 					switch args[i+1] {
 					case "open":
-						return []byte(`[{"number":1,"title":"Open PR 1","state":"OPEN","author":{"login":"user"},"repository":{"name":"repo"}}]`), nil, nil
+						return []byte(`[{"number":1,"title":"Open PR 1","state":"OPEN","author":{"login":"user"},"updatedAt":"2026-12-11T10:00:00Z"}]`), nil, nil
 					case "merged":
-						return []byte(`[{"number":1,"title":"Merged PR 1","state":"MERGED","author":{"login":"user"},"repository":{"name":"repo"}}, {"number":2,"title":"Merged PR 2","state":"MERGED","author":{"login":"user"},"repository":{"name":"repo"}}]`), nil, nil
+						return []byte(`[{"number":1,"title":"Merged PR 1","state":"MERGED","author":{"login":"user"},"updatedAt":"2026-12-11T09:00:00Z"}, {"number":2,"title":"Merged PR 2","state":"MERGED","author":{"login":"user"},"updatedAt":"2026-12-11T11:00:00Z"}]`), nil, nil
 					case "closed":
-						return []byte(`[{"number":1,"title":"Closed PR 1","state":"CLOSED","author":{"login":"user"},"repository":{"name":"repo"}}]`), nil, nil
+						return []byte(`[{"number":1,"title":"Closed PR 1","state":"CLOSED","author":{"login":"user"},"updatedAt":"2026-12-11T08:00:00Z"}]`), nil, nil
 					}
 				}
 			}
@@ -89,43 +88,192 @@ func TestFetchRecentPRs_Deduplication(t *testing.T) {
 	if len(prs) != 2 {
 		t.Fatalf("expected 2 PRs after dedup, got %d", len(prs))
 	}
-	for _, pr := range prs {
-		if pr.Number == 1 && pr.State != "OPEN" {
-			t.Errorf("expected PR #1 state to be OPEN (precedence), got %s", pr.State)
-		}
+	// PR 1 should be OPEN (precedence over merged/closed)
+	if prs[0].Number != 1 || prs[0].State != "OPEN" {
+		t.Errorf("expected first PR to be #1 OPEN, got #%d %s", prs[0].Number, prs[0].State)
 	}
 }
 
-func TestFetchAll_PartialFailure(t *testing.T) {
+func TestCheckRollup_Reductions(t *testing.T) {
+	tests := []struct {
+		name           string
+		inputJSON      string
+		expectedStatus model.CheckState
+	}{
+		{"String Success", `"SUCCESS"`, model.CheckSuccess},
+		{"String Failure", `"FAILURE"`, model.CheckFailure},
+		{"Array Failure over Pending", `[{"state":"PENDING"},{"state":"FAILURE"}]`, model.CheckFailure},
+		{"Array Pending over Success", `[{"state":"SUCCESS"},{"state":"PENDING"}]`, model.CheckPending},
+		{"Array All Success", `[{"state":"SUCCESS"},{"state":"SUCCESS"}]`, model.CheckSuccess},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fr := &fakeRunner{
+				fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+					jsonBytes := []byte(`[{"number":1,"title":"PR","state":"OPEN","statusCheckRollup":` + tt.inputJSON + `}]`)
+					return jsonBytes, nil, nil
+				},
+			}
+			client := NewClient(fr)
+			prs, err := client.FetchRecentPRs(context.Background(), ".")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(prs) != 1 {
+				t.Fatalf("expected 1 PR, got %d", len(prs))
+			}
+			if prs[0].CheckState != tt.expectedStatus {
+				t.Errorf("got check state %s, want %s", prs[0].CheckState, tt.expectedStatus)
+			}
+		})
+	}
+}
+
+func TestFetchWaitingReviews(t *testing.T) {
 	fr := &fakeRunner{
 		fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
-			if name == "git" && args[0] == "rev-parse" {
-				return []byte("true\n"), nil, nil
-			}
-			if name == "gh" && args[0] == "pr" {
-				return nil, nil, errors.New("gh pr list failed")
-			}
-			if name == "gh" && args[0] == "api" {
-				return []byte(`{"data":{"search":{"nodes":[{"number":10,"title":"Review PR","url":"https://github.com/o/r/pull/10","author":{"login":"u"},"repository":{"name":"r"}}]}}}`), nil, nil
-			}
-			if name == "gh" && args[0] == "issue" {
-				return []byte(`[{"number":5,"title":"Issue 5","url":"https://github.com/o/r/issues/5","author":{"login":"u"},"repository":{"name":"r"}}]`), nil, nil
-			}
-			return nil, nil, nil
+			resp := `{"data":{"search":{"nodes":[{"number":10,"title":"Review PR","url":"https://github.com/o/r/pull/10","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"repository":{"nameWithOwner":"o/r"},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}]}}}`
+			return []byte(resp), nil, nil
 		},
 	}
 	client := NewClient(fr)
-	snap := client.FetchAll(context.Background(), ".", "")
-	if snap.PRsErr == "" {
-		t.Errorf("expected PRsErr to be populated")
+	prs, err := client.FetchWaitingReviews(context.Background(), ".")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-	if snap.ReviewsErr != "" {
-		t.Errorf("expected ReviewsErr to be empty, got %s", snap.ReviewsErr)
+	if len(prs) != 1 {
+		t.Fatalf("expected 1 PR, got %d", len(prs))
 	}
-	if len(snap.WaitingForReview) != 1 {
-		t.Errorf("expected 1 waiting review, got %d", len(snap.WaitingForReview))
+	if prs[0].CheckState != model.CheckSuccess {
+		t.Errorf("expected CheckSuccess, got %s", prs[0].CheckState)
 	}
-	if len(snap.AssignedIssues) != 1 {
-		t.Errorf("expected 1 assigned issue, got %d", len(snap.AssignedIssues))
+	if prs[0].Repository != "o/r" {
+		t.Errorf("expected repository 'o/r', got %s", prs[0].Repository)
 	}
+}
+
+func TestFetchAssignedIssues(t *testing.T) {
+	t.Run("Without -R", func(t *testing.T) {
+		fr := &fakeRunner{
+			fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+				return []byte(`[{"number":5,"title":"Issue 5","url":"https://github.com/o/r/issues/5","state":"OPEN","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"labels":[]}]`), nil, nil
+			},
+		}
+		client := NewClient(fr)
+		issues, err := client.FetchAssignedIssues(context.Background(), "/tmp/myrepo", "")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(issues) != 1 {
+			t.Fatalf("expected 1 issue, got %d", len(issues))
+		}
+		if issues[0].Repository != "myrepo" {
+			t.Errorf("expected repository fallback 'myrepo', got %s", issues[0].Repository)
+		}
+	})
+
+	t.Run("With -R", func(t *testing.T) {
+		var capturedArgs []string
+		fr := &fakeRunner{
+			fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+				capturedArgs = args
+				return []byte(`[{"number":5,"title":"Issue 5","url":"https://github.com/o/r/issues/5","state":"OPEN","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"labels":[]}]`), nil, nil
+			},
+		}
+		client := NewClient(fr)
+		_, err := client.FetchAssignedIssues(context.Background(), ".", "other/repo")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		foundR := false
+		for i, arg := range capturedArgs {
+			if arg == "-R" && i+1 < len(capturedArgs) && capturedArgs[i+1] == "other/repo" {
+				foundR = true
+			}
+		}
+		if !foundR {
+			t.Errorf("expected -R other/repo in args, got %v", capturedArgs)
+		}
+	})
+}
+
+func TestFetchAll_NonGitAndPartialFailure(t *testing.T) {
+	t.Run("NonGit CWD with empty issuesRepo", func(t *testing.T) {
+		fr := &fakeRunner{
+			fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+				if name == "git" {
+					return nil, nil, errors.New("not a git repo")
+				}
+				if name == "gh" && args[0] == "api" {
+					return []byte(`{"data":{"search":{"nodes":[]}}}`), nil, nil
+				}
+				return nil, nil, nil
+			},
+		}
+		client := NewClient(fr)
+		snap := client.FetchAll(context.Background(), "/tmp/nongit", "")
+		if snap.RepoContext.IsGitRepo {
+			t.Errorf("expected IsGitRepo = false")
+		}
+		if len(snap.RecentPRs) != 0 {
+			t.Errorf("expected 0 recent PRs for non-git repo")
+		}
+		if len(snap.AssignedIssues) != 0 {
+			t.Errorf("expected 0 assigned issues when issuesRepo is empty and non-git")
+		}
+	})
+
+	t.Run("NonGit CWD with explicit issuesRepo", func(t *testing.T) {
+		fr := &fakeRunner{
+			fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+				if name == "git" {
+					return nil, nil, errors.New("not a git repo")
+				}
+				if name == "gh" && args[0] == "api" {
+					return []byte(`{"data":{"search":{"nodes":[]}}}`), nil, nil
+				}
+				if name == "gh" && args[0] == "issue" {
+					return []byte(`[{"number":12,"title":"Issue 12","url":"https://github.com/o/r/issues/12","state":"OPEN","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"labels":[]}]`), nil, nil
+				}
+				return nil, nil, nil
+			},
+		}
+		client := NewClient(fr)
+		snap := client.FetchAll(context.Background(), "/tmp/nongit", "owner/repo")
+		if len(snap.AssignedIssues) != 1 {
+			t.Errorf("expected 1 assigned issue when issuesRepo is provided, got %d", len(snap.AssignedIssues))
+		}
+	})
+
+	t.Run("Partial failure isolation", func(t *testing.T) {
+		fr := &fakeRunner{
+			fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+				if name == "git" && args[0] == "rev-parse" {
+					return []byte("true\n"), nil, nil
+				}
+				if name == "gh" && args[0] == "pr" {
+					return nil, []byte("network error\n"), errors.New("exit status 1")
+				}
+				if name == "gh" && args[0] == "api" {
+					return []byte(`{"data":{"search":{"nodes":[]}}}`), nil, nil
+				}
+				if name == "gh" && args[0] == "issue" {
+					return []byte(`[]`), nil, nil
+				}
+				return nil, nil, nil
+			},
+		}
+		client := NewClient(fr)
+		snap := client.FetchAll(context.Background(), ".", "")
+		if snap.PRsErr == "" {
+			t.Errorf("expected PRsErr to be populated")
+		}
+		if snap.ReviewsErr != "" {
+			t.Errorf("expected ReviewsErr to be empty, got %s", snap.ReviewsErr)
+		}
+		if snap.IssuesErr != "" {
+			t.Errorf("expected IssuesErr to be empty, got %s", snap.IssuesErr)
+		}
+	})
 }

@@ -33,14 +33,15 @@ func (c *Client) DetectRepo(ctx context.Context, cwd string) model.RepoContext {
 	}
 
 	// Check if inside work tree
-	_, _, err := c.runner.Run(ctx, cwd, "git", "rev-parse", "--is-inside-work-tree")
-	if err != nil {
+	out, _, err := c.runner.Run(ctx, cwd, "git", "rev-parse", "--is-inside-work-tree")
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		return rc
 	}
 	rc.IsGitRepo = true
 
 	// Get remote origin url
-	out, _, err := c.runner.Run(ctx, cwd, "git", "config", "--get", "remote.origin.url")
+	// Get remote origin url
+	out, _, err = c.runner.Run(ctx, cwd, "git", "config", "--get", "remote.origin.url")
 	if err == nil {
 		urlStr := strings.TrimSpace(string(out))
 		if owner, repo := parseRepoURL(urlStr); owner != "" && repo != "" {
