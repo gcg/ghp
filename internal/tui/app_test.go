@@ -44,8 +44,11 @@ func TestAppComprehensive(t *testing.T) {
 	tmpDir := t.TempDir()
 	st := store.New(tmpDir, tmpDir)
 
+	baseTime := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	currentNow := baseTime
+
 	initialSnap := model.Snapshot{
-		LastRefreshed: time.Now().Add(-10 * time.Second),
+		LastRefreshed: baseTime.Add(-5 * time.Second),
 		RepoContext: model.RepoContext{
 			IsGitRepo: true,
 			Owner:     "gcg",
@@ -85,7 +88,7 @@ func TestAppComprehensive(t *testing.T) {
 		Store:       st,
 		Client:      client,
 		OpenBrowser: openBrowser,
-		Now:         func() time.Time { return time.Now() },
+		Now:         func() time.Time { return currentNow },
 	})
 
 	// 1. Test cached snapshot loaded immediately on NewApp
@@ -107,15 +110,15 @@ func TestAppComprehensive(t *testing.T) {
 		t.Fatalf("expected terminal too small warning, got: %q", view)
 	}
 
-	// Set normal terminal size
+	// Set terminal size with height = 35 so all sections fit without scrolling collapsing items out
 	app.width = 120
-	app.height = 30
+	app.height = 35
 	view = app.View()
 	if !contains(view, "RECENT PRS") || !contains(view, "WAITING FOR REVIEW") || !contains(view, "ASSIGNED ISSUES") {
 		t.Fatalf("expected all 3 sections in View(), got: %q", view)
 	}
 
-	// 4. Test scrolling (j, k, g, G, pgdown, pgup, wheel)
+	// 4. Test scrolling (j, k, g, G, runes 'g'/'G', wheel up/down)
 	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
 	if app.selectedIdx != 1 {
 		t.Fatalf("expected selectedIdx to be 1 after 'j', got %d", app.selectedIdx)
@@ -126,32 +129,48 @@ func TestAppComprehensive(t *testing.T) {
 		t.Fatalf("expected selectedIdx to be 0 after 'k', got %d", app.selectedIdx)
 	}
 
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyEnd})
-	if app.selectedIdx != 2 {
-		t.Fatalf("expected selectedIdx to be 2 (last item), got %d", app.selectedIdx)
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	items := SelectableItems(app.snap)
+	if app.selectedIdx != len(items)-1 {
+		t.Fatalf("expected selectedIdx to be last item (%d) after 'G', got %d", len(items)-1, app.selectedIdx)
 	}
 
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyHome})
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
 	if app.selectedIdx != 0 || app.scrollY != 0 {
-		t.Fatalf("expected selectedIdx and scrollY to be 0 after home, got %d, %d", app.selectedIdx, app.scrollY)
+		t.Fatalf("expected selectedIdx and scrollY to be 0 after 'g', got %d, %d", app.selectedIdx, app.scrollY)
 	}
 
-	// Mouse wheel scrolling
-	_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Y: 10})
-	_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, Y: 10})
+	// Real mouse wheel scroll down/up with height=12 (bodyHeight=9)
+	app.height = 12
+	for i := 0; i < 5; i++ {
+		_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Y: 5})
+	}
+	if app.scrollY <= 0 {
+		t.Fatalf("expected scrollY > 0 after mouse wheel down, got %d", app.scrollY)
+	}
 
-	// 5. Test opening browser via 'o', Enter, and mouse double click
+	for i := 0; i < 5; i++ {
+		_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, Y: 5})
+	}
+	if app.scrollY != 0 {
+		t.Fatalf("expected scrollY to return to 0 after mouse wheel up, got %d", app.scrollY)
+	}
+	app.height = 35
+
+	// 5. Test opening browser via 'o', Enter, and mouse double click with reset openedURL
+	openedURL = ""
 	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("o")})
 	if openedURL != "https://github.com/gcg/ghp/pull/1" {
-		t.Fatalf("expected browser opened for recent pr 1, got %q", openedURL)
+		t.Fatalf("expected browser opened for recent pr 1 via 'o', got %q", openedURL)
 	}
 
+	openedURL = ""
 	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if openedURL != "https://github.com/gcg/ghp/pull/1" {
 		t.Fatalf("expected browser opened on Enter, got %q", openedURL)
 	}
 
-	// Mouse double click test
+	openedURL = ""
 	_, itemLineMap := renderDashboardBody(app.snap, app.selectedIdx, app.bodyWidth(), app.darkBg)
 	if len(itemLineMap) > 0 {
 		targetY := itemLineMap[0] + 1 - app.scrollY
@@ -168,18 +187,31 @@ func TestAppComprehensive(t *testing.T) {
 		t.Fatal("expected 'r' to trigger refresh command and set refreshing=true")
 	}
 
-	// 7. Test fetchedMsg updates snapshot and clamps selectedIdx
+	// 7. Test fetchedMsg updates snapshot and clamps selectedIdx (clearing other sections so maxIdx is 0)
 	fetchedSnap := initialSnap
 	fetchedSnap.RecentPRs = []model.PullRequest{fetchedSnap.RecentPRs[0]}
+	fetchedSnap.WaitingForReview = nil
+	fetchedSnap.AssignedIssues = nil
 	app.selectedIdx = 5
 	_, _ = app.Update(fetchedMsg(fetchedSnap))
 	if app.refreshing || app.selectedIdx != 0 {
 		t.Fatalf("expected refreshing=false and selectedIdx clamped to 0, got refreshing=%v, selectedIdx=%d", app.refreshing, app.selectedIdx)
 	}
 
-	// 8. Test ticks (clockTickMsg and autoRefreshMsg)
-	_, _ = app.Update(clockTickMsg(time.Now()))
-	_, autoCmd := app.Update(autoRefreshMsg(time.Now()))
+	// 8. Test ticks (clockTickMsg with controllable clock and autoRefreshMsg)
+	_, _ = app.Update(clockTickMsg(currentNow))
+	viewBefore := app.View()
+
+	// Advance clock by 10s
+	currentNow = currentNow.Add(10 * time.Second)
+	_, _ = app.Update(clockTickMsg(currentNow))
+	viewAfter := app.View()
+
+	if viewBefore == viewAfter {
+		t.Fatal("expected freshness text to update after clock advance")
+	}
+
+	_, autoCmd := app.Update(autoRefreshMsg(currentNow))
 	if autoCmd == nil || !app.refreshing {
 		t.Fatal("expected autoRefreshMsg to trigger fetch and set refreshing=true")
 	}
