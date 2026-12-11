@@ -112,7 +112,6 @@ func cleanVersion(v string) string {
 	if strings.HasPrefix(v, "v") || strings.HasPrefix(v, "V") {
 		v = v[1:]
 	}
-	// Strip git-describe / pre-release suffixes (e.g. 1.0.0-3-gabc1234, 1.0.0-dirty, 1.0.0-rc1)
 	if idx := strings.IndexAny(v, "-+"); idx != -1 {
 		v = v[:idx]
 	}
@@ -143,8 +142,14 @@ func parseSemver(v string) (int, int, int, bool) {
 	return maj, min, pat, true
 }
 
-func renderAboutPopup(version, latest string, loading bool, fetchErr string, width, paneH int) string {
-	boxW := 56
+func renderAboutPopup(version, latest string, loading bool, fetchErr string, width, height int) string {
+	boxW := width - 4
+	if boxW > 56 {
+		boxW = 56
+	}
+	if boxW < 28 {
+		boxW = 28
+	}
 	boxH := 10
 
 	tagline := styleMuted.Render("GitHub Pulse / Pane — CWD-aware GitHub dashboard")
@@ -176,5 +181,13 @@ func renderAboutPopup(version, latest string, loading bool, fetchErr string, wid
 	body := fmt.Sprintf("\n  %s\n\n  %s\n  %s\n  %s\n\n  %s", tagline, verLine, latestLine, repoLine, styleMuted.Render("press any key to close"))
 
 	pane := renderTitledPane("About ghp", "ESC close", body, boxW, boxH, true)
-	return lipgloss.Place(boxW+4, boxH+2, lipgloss.Center, lipgloss.Center, pane)
+	w := width
+	if w < 1 {
+		w = 1
+	}
+	h := height
+	if h < 1 {
+		h = 1
+	}
+	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, pane)
 }

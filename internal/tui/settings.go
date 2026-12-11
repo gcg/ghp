@@ -17,9 +17,17 @@ type SettingsModel struct {
 	activeField     int
 	saved           bool
 	cancelled       bool
+	errMsg          string
+	width           int
+	height          int
 }
 
 func NewSettingsModel(st *store.Store, repoKey string) SettingsModel {
+	repoKey = strings.TrimSpace(repoKey)
+	if repoKey == "" {
+		repoKey = "default"
+	}
+
 	cfg := store.DefaultConfig()
 	if st != nil {
 		if c, err := st.LoadConfig(); err == nil {
@@ -48,6 +56,17 @@ func NewSettingsModel(st *store.Store, repoKey string) SettingsModel {
 		refreshInterval: cfg.RefreshInterval,
 		inputs:          []textinput.Model{textinput.New(), ti},
 		activeField:     0,
+		width:           80,
+		height:          24,
+	}
+}
+
+func (m *SettingsModel) SetSize(w, h int) {
+	if w > 0 {
+		m.width = w
+	}
+	if h > 0 {
+		m.height = h
 	}
 }
 
@@ -156,7 +175,7 @@ func (m SettingsModel) SaveAndReturn() (SettingsModel, tea.Cmd) {
 	return m, cmd
 }
 
-func (m SettingsModel) Save() (bool, bool, tea.Cmd) {
+func (m *SettingsModel) Save() (bool, bool, tea.Cmd) {
 	if m.store == nil {
 		return true, false, nil
 	}
@@ -165,11 +184,25 @@ func (m SettingsModel) Save() (bool, bool, tea.Cmd) {
 		cfg = store.DefaultConfig()
 	}
 	cfg.RefreshInterval = m.refreshInterval
-	if err := m.store.SaveConfig(cfg); err != nil {
-		return false, false, nil
+	if cfg.Repos == nil {
+		cfg.Repos = make(map[string]store.RepoConfig)
 	}
+
 	trimmedRepo := strings.TrimSpace(m.inputs[1].Value())
-	if err := m.store.SetIssuesRepo(m.repoKey, trimmedRepo); err != nil {
+	rKey := m.repoKey
+	if rKey == "" {
+		rKey = "default"
+	}
+	if trimmedRepo == "" {
+		delete(cfg.Repos, rKey)
+	} else {
+		rc := cfg.Repos[rKey]
+		rc.IssuesRepo = trimmedRepo
+		cfg.Repos[rKey] = rc
+	}
+
+	if err := m.store.SaveConfig(cfg); err != nil {
+		m.errMsg = err.Error()
 		return false, false, nil
 	}
 	return true, false, nil
@@ -184,7 +217,13 @@ func (m SettingsModel) Saved() bool {
 }
 
 func (m SettingsModel) View() string {
-	boxW := 58
+	boxW := m.width - 4
+	if boxW > 56 {
+		boxW = 56
+	}
+	if boxW < 28 {
+		boxW = 28
+	}
 	boxH := 10
 
 	lblStyle := lipgloss.NewStyle().Width(18)
@@ -205,8 +244,21 @@ func (m SettingsModel) View() string {
 		issuesLine = lblStyle.Render("Issues repo:") + "  " + issuesView
 	}
 
-	body := "\n" + refreshLine + "\n\n" + issuesLine + "\n\n" + styleMuted.Render("tab/arrows navigate · space cycle · enter save · esc cancel")
+	errMsgLine := ""
+	if m.errMsg != "" {
+		errMsgLine = "\n" + styleDanger.Render("Error: "+m.errMsg)
+	}
+
+	body := "\n" + refreshLine + "\n\n" + issuesLine + errMsgLine + "\n\n" + styleMuted.Render("tab/arrows navigate · space cycle · enter save · esc cancel")
 
 	pane := renderTitledPane("Settings", "enter save · esc cancel", body, boxW, boxH, true)
-	return lipgloss.Place(boxW+4, boxH+2, lipgloss.Center, lipgloss.Center, pane)
+	w := m.width
+	if w < 1 {
+		w = 1
+	}
+	h := m.height
+	if h < 1 {
+		h = 1
+	}
+	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, pane)
 }

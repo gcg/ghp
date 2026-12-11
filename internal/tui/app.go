@@ -61,12 +61,22 @@ type App struct {
 	aboutLatest  string
 	aboutLoading bool
 	aboutErr     string
+	refreshGen   int
 }
 
 type fetchedMsg model.Snapshot
 type clockTickMsg time.Time
-type autoRefreshMsg time.Time
+type autoRefreshMsg struct {
+	gen int
+	t   time.Time
+}
 type clearStatusMsg struct{}
+
+func autoRefreshTickCmd(gen int, dur time.Duration) tea.Cmd {
+	return tea.Tick(dur, func(t time.Time) tea.Msg {
+		return autoRefreshMsg{gen: gen, t: t}
+	})
+}
 
 func NewApp(opts AppOptions) *App {
 	now := opts.Now
@@ -163,9 +173,7 @@ func (a *App) Init() tea.Cmd {
 		if err == nil {
 			dur := cfg.RefreshDuration()
 			if dur > 0 {
-				cmds = append(cmds, tea.Tick(dur, func(t time.Time) tea.Msg {
-					return autoRefreshMsg(t)
-				}))
+				cmds = append(cmds, autoRefreshTickCmd(a.refreshGen, dur))
 			}
 		}
 	}
@@ -208,6 +216,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.width = m.Width
 		a.height = m.Height
+		a.settings.SetSize(a.width, a.height)
 		a.clampScroll()
 		return a, nil
 
@@ -218,6 +227,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, cmd
 
 	case autoRefreshMsg:
+		if m.gen != a.refreshGen {
+			return a, nil
+		}
 		var cmds []tea.Cmd
 		cmds = append(cmds, a.fetchSnapshotCmd())
 		if a.store != nil {
@@ -225,9 +237,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err == nil {
 				dur := cfg.RefreshDuration()
 				if dur > 0 {
-					cmds = append(cmds, tea.Tick(dur, func(t time.Time) tea.Msg {
-						return autoRefreshMsg(t)
-					}))
+					cmds = append(cmds, autoRefreshTickCmd(a.refreshGen, dur))
 				}
 			}
 		}
@@ -274,6 +284,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if rKey == "" {
 				rKey = "default"
 			}
+			oldCfg, _ := a.store.LoadConfig()
 			oldIssuesRepo := ""
 			if a.store != nil {
 				oldIssuesRepo = a.store.ResolveIssuesRepo(rKey)
@@ -286,15 +297,34 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					a.modal = modalNone
 				} else if sm.Saved() {
 					a.modal = modalNone
+					newCfg, _ := a.store.LoadConfig()
 					newIssuesRepo := ""
 					if a.store != nil {
 						newIssuesRepo = a.store.ResolveIssuesRepo(rKey)
 					}
+
+					var cmds []tea.Cmd
+					if cmd != nil {
+						cmds = append(cmds, cmd)
+					}
+
+					if oldCfg.RefreshInterval != newCfg.RefreshInterval {
+						a.refreshGen++
+						dur := newCfg.RefreshDuration()
+						if dur > 0 {
+							cmds = append(cmds, autoRefreshTickCmd(a.refreshGen, dur))
+						}
+					}
+
 					if newIssuesRepo != oldIssuesRepo {
 						a.refreshing = true
-						return a, tea.Batch(cmd, a.fetchSnapshotCmd())
+						cmds = append(cmds, a.fetchSnapshotCmd())
 					}
-					return a, cmd
+
+					if len(cmds) > 0 {
+						return a, tea.Batch(cmds...)
+					}
+					return a, nil
 				}
 			}
 			return a, cmd
@@ -320,6 +350,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "s", ",":
 			a.settings = NewSettingsModel(a.store, a.repoKey)
+			a.settings.SetSize(a.width, a.height)
 			a.modal = modalSettings
 			return a, nil
 
@@ -506,7 +537,7 @@ func (a *App) View() string {
 		return a.settings.View()
 	}
 	if a.modal == modalAbout {
-		return renderAboutPopup(a.version, a.aboutLatest, a.aboutLoading, a.aboutErr, a.width, paneH)
+		return renderAboutPopup(a.version, a.aboutLatest, a.aboutLoading, a.aboutErr, a.width, a.height)
 	}
 
 	return baseView

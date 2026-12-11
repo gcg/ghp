@@ -2,17 +2,10 @@ package tui
 
 import (
 	"context"
-	"io"
 	"net/http"
-	"strings"
+	"net/http/httptest"
 	"testing"
 )
-
-type roundTripFunc func(req *http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
 
 func TestCompareVersions(t *testing.T) {
 	tests := []struct {
@@ -37,29 +30,52 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
-func TestLatestReleaseFetcher(t *testing.T) {
-	client := &http.Client{
-		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			if req.Header.Get("User-Agent") != "ghp" {
-				t.Errorf("expected User-Agent 'ghp', got %q", req.Header.Get("User-Agent"))
-			}
-			if req.Header.Get("Accept") != "application/vnd.github+json" {
-				t.Errorf("expected Accept 'application/vnd.github+json', got %q", req.Header.Get("Accept"))
-			}
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"tag_name": "v1.2.3"}`)),
-				Header:     make(http.Header),
-			}, nil
-		}),
-	}
+func TestLatestReleaseFetcherSuccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != "ghp" {
+			t.Errorf("expected User-Agent 'ghp', got %q", r.Header.Get("User-Agent"))
+		}
+		if r.Header.Get("Accept") != "application/vnd.github+json" {
+			t.Errorf("expected Accept 'application/vnd.github+json', got %q", r.Header.Get("Accept"))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"tag_name": "v1.2.3"}`))
+	}))
+	defer server.Close()
 
-	fetcher := NewLatestReleaseFetcher(client, "https://api.github.com", "gcg/ghp", "")
+	fetcher := NewLatestReleaseFetcher(server.Client(), server.URL, "gcg/ghp", "")
 	tag, err := fetcher(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected error fetching release: %v", err)
 	}
 	if tag != "v1.2.3" {
 		t.Fatalf("expected tag 'v1.2.3', got %q", tag)
+	}
+}
+
+func TestLatestReleaseFetcherNon200(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	fetcher := NewLatestReleaseFetcher(server.Client(), server.URL, "gcg/ghp", "")
+	_, err := fetcher(context.Background())
+	if err == nil {
+		t.Fatal("expected error for 404 response, got nil")
+	}
+}
+
+func TestLatestReleaseFetcherEmptyTag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"tag_name": ""}`))
+	}))
+	defer server.Close()
+
+	fetcher := NewLatestReleaseFetcher(server.Client(), server.URL, "gcg/ghp", "")
+	_, err := fetcher(context.Background())
+	if err == nil {
+		t.Fatal("expected error for empty tag_name, got nil")
 	}
 }

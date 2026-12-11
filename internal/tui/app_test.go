@@ -211,7 +211,7 @@ func TestAppComprehensive(t *testing.T) {
 		t.Fatal("expected freshness text to update after clock advance")
 	}
 
-	_, autoCmd := app.Update(autoRefreshMsg(currentNow))
+	_, autoCmd := app.Update(autoRefreshMsg{gen: app.refreshGen, t: currentNow})
 	if autoCmd == nil || !app.refreshing {
 		t.Fatal("expected autoRefreshMsg to trigger fetch and set refreshing=true")
 	}
@@ -228,4 +228,61 @@ func containsSub(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestAppModalsAndSettingsIntegration(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.New(tmpDir, tmpDir)
+	client := gh.NewClient(mockGHRunner{})
+
+	app := NewApp(AppOptions{
+		CWD:     ".",
+		Version: "v1.0.0",
+		Store:   st,
+		Client:  client,
+	})
+	app.width = 120
+	app.height = 35
+
+	// 1. Press 'a' to open About modal
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if app.modal != modalAbout {
+		t.Fatal("expected modalAbout after pressing 'a'")
+	}
+	// Close modal via ESC
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if app.modal != modalNone {
+		t.Fatal("expected modalNone after closing About modal")
+	}
+
+	// 2. Press 's' to open Settings modal
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if app.modal != modalSettings {
+		t.Fatal("expected modalSettings after pressing 's'")
+	}
+
+	// Change refresh interval via space
+	updModel, _ := app.settings.Update(tea.KeyMsg{Type: tea.KeySpace})
+	app.settings = updModel.(SettingsModel)
+
+	// Save settings via Enter
+	oldGen := app.refreshGen
+	updApp, cmd := app.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	a := updApp.(*App)
+	if a.modal != modalNone {
+		t.Fatal("expected modalNone after saving settings")
+	}
+	if a.refreshGen <= oldGen {
+		t.Fatal("expected refreshGen to increment when refresh interval changes")
+	}
+	if cmd == nil {
+		t.Fatal("expected command returned (ticker / refresh)")
+	}
+
+	// 3. Test stale autoRefreshMsg (wrong gen) is ignored
+	staleMsg := autoRefreshMsg{gen: oldGen, t: time.Now()}
+	_, staleCmd := a.Update(staleMsg)
+	if staleCmd != nil || a.refreshing {
+		t.Fatal("expected stale autoRefreshMsg to be ignored")
+	}
 }
