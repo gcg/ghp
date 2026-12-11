@@ -8,11 +8,12 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: release-main
+  cancel-in-progress: false
 
 jobs:
   release:
+    name: Release
     runs-on: ubuntu-latest
     if: github.event.pull_request.merged == true && !contains(github.event.pull_request.labels.*.name, 'skipci')
     permissions:
@@ -23,6 +24,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -31,6 +33,9 @@ jobs:
 
       - name: Determine next semver tag
         id: semver
+        env:
+          IS_MAJOR: ${{ contains(github.event.pull_request.labels.*.name, 'major') }}
+          IS_MINOR: ${{ contains(github.event.pull_request.labels.*.name, 'minor') }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.io"
@@ -38,18 +43,14 @@ jobs:
           latest_tag=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
           echo "Latest tag: $latest_tag"
 
-          # Determine bump type from PR labels
-          labels='${{ toJson(github.event.pull_request.labels) }}'
-          
-          # Strip leading 'v'
           version_core="${latest_tag#v}"
           IFS='.' read -r major minor patch <<< "$version_core"
 
-          if echo "$labels" | grep -q '"name": "major"'; then
+          if [ "$IS_MAJOR" = "true" ]; then
             major=$((major + 1))
             minor=0
             patch=0
-          elif echo "$labels" | grep -q '"name": "minor"'; then
+          elif [ "$IS_MINOR" = "true" ]; then
             minor=$((minor + 1))
             patch=0
           else
@@ -102,15 +103,14 @@ jobs:
           sha256sum * > checksums.txt
           cd ..
 
-      - name: Create Git Tag & GitHub Release
+      - name: Create GitHub Release & Tag
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.semver.outputs.tag }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
-          git tag "$TAG"
-          git push origin "$TAG"
-
           gh release create "$TAG" dist/* \
+            --target "$MERGE_SHA" \
             --title "$TAG" \
             --generate-notes
 
@@ -124,7 +124,10 @@ jobs:
             exit 0
           fi
 
-          git clone https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/gcg/homebrew-tap.git tap-repo
+          TAP_HEADER=$(echo -n "x-access-token:${HOMEBREW_TAP_TOKEN}" | base64)
+          git -c http.https://github.com/.extraheader="Authorization: basic ${TAP_HEADER}" \
+            clone https://github.com/gcg/homebrew-tap.git tap-repo
+
           cd tap-repo
           mkdir -p Formula
 
@@ -133,5 +136,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.io"
           git add Formula/ghp.rb
+
+          if [ -z "$(git status --porcelain -- Formula/ghp.rb)" ]; then
+            echo "Formula is already up to date."
+            exit 0
+          fi
+
           git commit -m "Update ghp formula to $TAG"
           git push origin main

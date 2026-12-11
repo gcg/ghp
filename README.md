@@ -66,13 +66,19 @@ ghp
 
 ## Configuration
 
-`ghp` stores its persistent configuration file at `~/.config/ghp/config.yaml`.
+`ghp` stores its persistent configuration file via `os.UserConfigDir()`:
+- **macOS:** `~/Library/Application Support/ghp/config.yaml`
+- **Linux:** `~/.config/ghp/config.yaml`
 
-### Settings Include:
-- **`issues_repo`**: Repository used for assigned issues (defaults to the CWD git repository owner/name, e.g. `owner/repo`).
-- **`refresh_interval`**: Background auto-refresh interval (default `60s`).
+### Default Settings & Structure:
+```yaml
+refresh_interval: 5m
+repos:
+  Poltio/api1:
+    issues_repo: Poltio/issues
+```
 
-You can edit settings directly inside the TUI via the in-app settings screen without editing files manually.
+You can edit settings directly inside the TUI via the in-app settings screen (`s` or `,`) without editing files manually.
 
 ---
 
@@ -88,7 +94,7 @@ You can edit settings directly inside the TUI via the in-app settings screen wit
 | `o` / `Enter` | Open selected PR or issue in browser |
 | `r` | Manual refresh |
 | `s` / `,` | Open in-app settings screen |
-| `a` | Toggle section filter / view |
+| `a` | Open About modal |
 | `q` / `Ctrl+C` | Quit |
 
 *Note:* You can also open PRs and issues via mouse double-click or Cmd-click (including OSC 8 hyperlinks where supported by your terminal).
@@ -126,5 +132,5 @@ Or manually:
 ```sh
 go vet ./...
 go test -race ./...
-go build -bin/ghp ./cmd/ghp
+go build -o bin/ghp ./cmd/ghp
 ```

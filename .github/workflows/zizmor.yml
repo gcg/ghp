@@ -14,11 +14,11 @@ concurrency:
 
 jobs:
   zizmor:
+    name: Zizmor
     runs-on: ubuntu-latest
     if: github.event_name != 'pull_request' || !contains(github.event.pull_request.labels.*.name, 'skipci')
     permissions:
       contents: read # needed to check out repository code
-      security-events: write # needed to upload SARIF results if applicable
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
