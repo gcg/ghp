@@ -2,10 +2,14 @@ package tui
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/gcg/ghp/internal/gh"
 	"github.com/gcg/ghp/internal/model"
@@ -309,5 +313,165 @@ func TestAppNilStoreSettingsModal(t *testing.T) {
 	a := updApp.(*App)
 	if a.modal != modalNone {
 		t.Fatal("expected modalNone after saving with nil store")
+	}
+}
+
+type spyGHRunner struct {
+	ghCalls atomic.Int32
+	failGH  bool
+}
+
+func (s *spyGHRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+	if name == "gh" {
+		s.ghCalls.Add(1)
+		if s.failGH {
+			return nil, []byte("gh failed"), errors.New("exit status 1")
+		}
+		return []byte("[]"), nil, nil
+	}
+	return nil, nil, errors.New("not a git repo")
+}
+
+func TestAppNoRefreshSkipsAutoFetchAndTick(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.New(tmpDir, tmpDir)
+	runner := &spyGHRunner{}
+
+	app := NewApp(AppOptions{
+		CWD:       tmpDir,
+		Version:   "v1.0.0",
+		Store:     st,
+		Client:    gh.NewClient(runner),
+		NoRefresh: true,
+	})
+
+	cmd := app.Init()
+	if cmd == nil {
+		t.Fatal("expected Init() to still return clock tick command")
+	}
+	// With NoRefresh=true, batch should only contain 1 command (clockTick), not fetchSnapshotCmd or autoRefreshTickCmd.
+	if msg := cmd(); msg != nil {
+		if batch, ok := msg.(tea.BatchMsg); ok && len(batch) != 1 {
+			t.Fatalf("expected 1 cmd in Init() batch when NoRefresh=true, got %d", len(batch))
+		}
+	}
+	if runner.ghCalls.Load() != 0 {
+		t.Fatalf("expected 0 gh calls with NoRefresh=true, got %d", runner.ghCalls.Load())
+	}
+
+	// Manual refresh 'r' should still work
+	_, refCmd := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	if refCmd == nil || !app.refreshing {
+		t.Fatal("expected manual 'r' refresh to still work when NoRefresh=true")
+	}
+	_ = refCmd()
+	if runner.ghCalls.Load() == 0 {
+		t.Fatal("expected manual 'r' refresh to invoke gh")
+	}
+}
+
+func TestAppPartialFailurePreservesCachedDataAndDiskCache(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.New(tmpDir, tmpDir)
+	t1 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+
+	cached := model.Snapshot{
+		RepoContext:      model.RepoContext{Name: "tmp", Path: tmpDir, IsGitRepo: false},
+		WaitingForReview: []model.PullRequest{{Number: 9, Title: "Cached Review", Repository: "org/repo", Author: "alice"}},
+		LastRefreshed:    t1,
+	}
+	if err := st.SaveCache("default", cached); err != nil {
+		t.Fatalf("SaveCache failed: %v", err)
+	}
+
+	runner := &spyGHRunner{failGH: true}
+	app := NewApp(AppOptions{
+		CWD:     tmpDir,
+		Version: "v1.0.0",
+		Store:   st,
+		Client:  gh.NewClient(runner),
+	})
+
+	// Run fetchSnapshotCmd (which fails gh and saves to disk cache)
+	msg := app.fetchSnapshotCmd()()
+	_, _ = app.Update(msg)
+
+	if len(app.snap.WaitingForReview) != 1 || app.snap.WaitingForReview[0].Number != 9 {
+		t.Fatalf("expected in-memory cached WaitingForReview preserved on failure, got %+v", app.snap.WaitingForReview)
+	}
+	if app.snap.ReviewsErr == "" {
+		t.Fatal("expected ReviewsErr populated")
+	}
+	if !app.snap.LastRefreshed.Equal(t1) {
+		t.Fatalf("expected LastRefreshed preserved as %v, got %v", t1, app.snap.LastRefreshed)
+	}
+
+	onDisk, found, err := st.LoadCache("default")
+	if err != nil || !found {
+		t.Fatalf("expected cache on disk, found=%v err=%v", found, err)
+	}
+	if len(onDisk.WaitingForReview) != 1 || onDisk.WaitingForReview[0].Number != 9 {
+		t.Fatalf("expected disk cache WaitingForReview preserved on failure, got %+v", onDisk.WaitingForReview)
+	}
+}
+
+func TestAppCtrlCQuitsInsideModals(t *testing.T) {
+	app := NewApp(AppOptions{
+		CWD:     t.TempDir(),
+		Version: "v1.0.0",
+		Client:  gh.NewClient(mockGHRunner{}),
+	})
+	app.width = 100
+	app.height = 30
+
+	// Settings modal
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if app.modal != modalSettings {
+		t.Fatal("expected modalSettings")
+	}
+	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil {
+		t.Fatal("expected tea.Quit cmd on ctrl+c in Settings modal")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("expected tea.QuitMsg, got %T", cmd())
+	}
+
+	// About modal
+	app.modal = modalAbout
+	_, cmd = app.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil {
+		t.Fatal("expected tea.Quit cmd on ctrl+c in About modal")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("expected tea.QuitMsg, got %T", cmd())
+	}
+
+	aboutView := renderAboutPopup("v1.0.0", "v1.0.0", false, "", 80, 24)
+	if !strings.Contains(aboutView, "esc / q / enter to close") {
+		t.Fatalf("expected aligned About modal close hint, got:\n%s", aboutView)
+	}
+	if strings.Contains(aboutView, "press any key to close") {
+		t.Fatalf("unexpected outdated hint in About modal:\n%s", aboutView)
+	}
+}
+
+func TestAppDarkBgDefault(t *testing.T) {
+	appDefault := NewApp(AppOptions{
+		CWD:    t.TempDir(),
+		Client: gh.NewClient(mockGHRunner{}),
+	})
+	if appDefault.darkBg != lipgloss.HasDarkBackground() {
+		t.Fatalf("expected darkBg to match lipgloss.HasDarkBackground() (%v), got %v", lipgloss.HasDarkBackground(), appDefault.darkBg)
+	}
+
+	light := false
+	appExplicit := NewApp(AppOptions{
+		CWD:    t.TempDir(),
+		Client: gh.NewClient(mockGHRunner{}),
+		DarkBg: &light,
+	})
+	if appExplicit.darkBg {
+		t.Fatal("expected explicit DarkBg=false to be respected")
 	}
 }

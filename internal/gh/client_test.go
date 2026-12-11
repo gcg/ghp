@@ -252,9 +252,12 @@ func TestFetchAll_NonGitAndPartialFailure(t *testing.T) {
 			},
 		}
 		client := NewClient(fr)
-		snap := client.FetchAll(context.Background(), "/tmp/nongit", "owner/repo")
+		snap := client.FetchAll(context.Background(), "/tmp/nongit", " owner/repo ")
 		if len(snap.AssignedIssues) != 1 {
 			t.Errorf("expected 1 assigned issue when issuesRepo is provided, got %d", len(snap.AssignedIssues))
+		}
+		if snap.IssuesRepo != "owner/repo" {
+			t.Errorf("expected trimmed IssuesRepo 'owner/repo', got %q", snap.IssuesRepo)
 		}
 	})
 

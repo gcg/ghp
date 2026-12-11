@@ -47,13 +47,15 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 		}
 	}()
 
+	trimmedIssuesRepo := strings.TrimSpace(issuesRepo)
+
 	// 3. Assigned Issues
-	if repoCtx.IsGitRepo || strings.TrimSpace(issuesRepo) != "" {
+	if repoCtx.IsGitRepo || trimmedIssuesRepo != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			var err error
-			issues, err = c.FetchAssignedIssues(ctx, cwd, issuesRepo)
+			issues, err = c.FetchAssignedIssues(ctx, cwd, trimmedIssuesRepo)
 			if err != nil {
 				issuesErr = err
 			}
@@ -65,6 +67,7 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 	now := time.Now()
 	snap := model.Snapshot{
 		RepoContext:      repoCtx,
+		IssuesRepo:       trimmedIssuesRepo,
 		RecentPRs:        prs,
 		WaitingForReview: reviews,
 		AssignedIssues:   issues,

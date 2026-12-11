@@ -72,10 +72,11 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 				if runTUI == nil {
 					runTUI = func(ctx context.Context, cwd string) error {
 						return tui.Run(ctx, tui.AppOptions{
-							CWD:     cwd,
-							Version: version,
-							Store:   st,
-							Client:  client,
+							CWD:       cwd,
+							Version:   version,
+							Store:     st,
+							Client:    client,
+							NoRefresh: noRefresh,
 						})
 					}
 				}
@@ -83,7 +84,7 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 			}
 
 			repoCtx := client.DetectRepo(ctx, dir)
-			repoKey := ""
+			repoKey := "default"
 			if repoCtx.IsGitRepo && repoCtx.Owner != "" && repoCtx.Name != "" {
 				repoKey = repoCtx.Owner + "/" + repoCtx.Name
 			}
@@ -92,10 +93,8 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 			var found bool
 			var loadErr error
 
-			if st != nil && repoKey != "" {
+			if st != nil {
 				snap, found, loadErr = st.LoadCache(repoKey)
-			} else if st != nil {
-				snap, found, loadErr = st.LoadCache("default")
 			}
 
 			needsFetch := !noRefresh || !found || loadErr != nil
@@ -105,13 +104,14 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 				if st != nil {
 					issuesRepo = st.ResolveIssuesRepo(repoKey)
 				}
-				snap = client.FetchAll(ctx, dir, issuesRepo)
+				fetched := client.FetchAll(ctx, dir, issuesRepo)
+				if found && loadErr == nil {
+					snap = model.MergeSnapshot(snap, fetched)
+				} else {
+					snap = fetched
+				}
 				if st != nil {
-					rKey := repoKey
-					if rKey == "" {
-						rKey = "default"
-					}
-					_ = st.SaveCache(rKey, snap)
+					_ = st.SaveCache(repoKey, snap)
 				}
 			} else if found {
 				if snap.RepoContext.Path == "" {
@@ -144,7 +144,7 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 	rootCmd.PersistentFlags().StringVarP(&dir, "dir", "C", "", "Working directory override")
 	rootCmd.Flags().BoolVar(&jsonFlag, "json", false, "Output JSON snapshot")
 	rootCmd.Flags().BoolVar(&plainFlag, "plain", false, "Output plain text snapshot")
-	rootCmd.Flags().BoolVar(&noRefresh, "no-refresh", false, "Use cached snapshot if available without calling gh")
+	rootCmd.Flags().BoolVar(&noRefresh, "no-refresh", false, "Use cached snapshot without automatic background refresh")
 
 	rootCmd.SetVersionTemplate("ghp {{.Version}}\n")
 

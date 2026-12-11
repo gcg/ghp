@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gcg/ghp/internal/gh"
@@ -31,6 +32,7 @@ type AppOptions struct {
 	ReleaseFetcher LatestReleaseFetcher
 	Now            func() time.Time
 	DarkBg         *bool
+	NoRefresh      bool
 }
 
 type App struct {
@@ -42,6 +44,7 @@ type App struct {
 	releaseFetcher LatestReleaseFetcher
 	nowFunc        func() time.Time
 	darkBg         bool
+	noRefresh      bool
 
 	snap        model.Snapshot
 	width       int
@@ -118,9 +121,11 @@ func NewApp(opts AppOptions) *App {
 		snap.RepoContext.Path = repoCtx.Path
 	}
 
-	darkBg := true
+	var darkBg bool
 	if opts.DarkBg != nil {
 		darkBg = *opts.DarkBg
+	} else {
+		darkBg = lipgloss.HasDarkBackground()
 	}
 
 	return &App{
@@ -132,6 +137,7 @@ func NewApp(opts AppOptions) *App {
 		releaseFetcher: fetcher,
 		nowFunc:        now,
 		darkBg:         darkBg,
+		noRefresh:      opts.NoRefresh,
 		snap:           snap,
 		repoKey:        repoKey,
 	}
@@ -161,19 +167,25 @@ func (a *App) paneHeight() int {
 	return h
 }
 
+func mergeSnapshot(prev, next model.Snapshot) model.Snapshot {
+	return model.MergeSnapshot(prev, next)
+}
+
 func (a *App) Init() tea.Cmd {
 	cmds := []tea.Cmd{
-		a.fetchSnapshotCmd(),
 		tea.Tick(time.Second, func(t time.Time) tea.Msg {
 			return clockTickMsg(t)
 		}),
 	}
-	if a.store != nil {
-		cfg, err := a.store.LoadConfig()
-		if err == nil {
-			dur := cfg.RefreshDuration()
-			if dur > 0 {
-				cmds = append(cmds, autoRefreshTickCmd(a.refreshGen, dur))
+	if !a.noRefresh {
+		cmds = append(cmds, a.fetchSnapshotCmd())
+		if a.store != nil {
+			cfg, err := a.store.LoadConfig()
+			if err == nil {
+				dur := cfg.RefreshDuration()
+				if dur > 0 {
+					cmds = append(cmds, autoRefreshTickCmd(a.refreshGen, dur))
+				}
 			}
 		}
 	}
@@ -183,20 +195,20 @@ func (a *App) Init() tea.Cmd {
 func (a *App) fetchSnapshotCmd() tea.Cmd {
 	return func() tea.Msg {
 		issuesRepo := ""
+		rKey := a.repoKey
+		if rKey == "" {
+			rKey = "default"
+		}
 		if a.store != nil {
-			rKey := a.repoKey
-			if rKey == "" {
-				rKey = "default"
-			}
 			issuesRepo = a.store.ResolveIssuesRepo(rKey)
 		}
 		snap := a.client.FetchAll(context.Background(), a.cwd, issuesRepo)
 		if a.store != nil {
-			rKey := a.repoKey
-			if rKey == "" {
-				rKey = "default"
+			toSave := snap
+			if cached, found, err := a.store.LoadCache(rKey); err == nil && found {
+				toSave = mergeSnapshot(cached, snap)
 			}
-			_ = a.store.SaveCache(rKey, snap)
+			_ = a.store.SaveCache(rKey, toSave)
 		}
 		return fetchedMsg(snap)
 	}
@@ -246,11 +258,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case fetchedMsg:
 		a.refreshing = false
-		oldSnap := a.snap
-		a.snap = model.Snapshot(m)
-		if a.snap.RepoContext.Path == "" {
-			a.snap.RepoContext = oldSnap.RepoContext
-		}
+		a.snap = mergeSnapshot(a.snap, model.Snapshot(m))
 		items := SelectableItems(a.snap)
 		maxIdx := len(items) - 1
 		if maxIdx < 0 {
@@ -279,6 +287,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
+		if m.String() == "ctrl+c" {
+			return a, tea.Quit
+		}
+
 		if a.modal == modalSettings {
 			rKey := a.repoKey
 			if rKey == "" {

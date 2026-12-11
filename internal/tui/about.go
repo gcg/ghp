@@ -178,7 +178,7 @@ func renderAboutPopup(version, latest string, loading bool, fetchErr string, wid
 
 	repoLine := styleAccent.Render("Repo:      ") + styleCyan.Render("https://github.com/gcg/ghp")
 
-	body := fmt.Sprintf("\n  %s\n\n  %s\n  %s\n  %s\n\n  %s", tagline, verLine, latestLine, repoLine, styleMuted.Render("press any key to close"))
+	body := fmt.Sprintf("\n  %s\n\n  %s\n  %s\n  %s\n\n  %s", tagline, verLine, latestLine, repoLine, styleMuted.Render("esc / q / enter to close"))
 
 	pane := renderTitledPane("About ghp", "ESC close", body, boxW, boxH, true)
 	w := width

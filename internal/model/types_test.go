@@ -158,3 +158,81 @@ func TestFormatRelativeTime(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeSnapshot(t *testing.T) {
+	t1 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+
+	prev := Snapshot{
+		RepoContext:      RepoContext{Owner: "gcg", Name: "ghp", Path: "/repo", IsGitRepo: true},
+		IssuesRepo:       "gcg/issues",
+		RecentPRs:        []PullRequest{{Number: 1, Title: "Cached PR"}},
+		WaitingForReview: []PullRequest{{Number: 2, Title: "Cached Review"}},
+		AssignedIssues:   []Issue{{Number: 3, Title: "Cached Issue"}},
+		LastRefreshed:    t1,
+	}
+
+	t.Run("partial failure preserves errored section and updates LastRefreshed", func(t *testing.T) {
+		next := Snapshot{
+			RepoContext:      RepoContext{Owner: "gcg", Name: "ghp", Path: "/repo", IsGitRepo: true},
+			IssuesRepo:       "gcg/issues",
+			PRsErr:           "gh pr list failed",
+			WaitingForReview: []PullRequest{{Number: 20, Title: "Fresh Review"}},
+			AssignedIssues:   []Issue{{Number: 30, Title: "Fresh Issue"}},
+			LastRefreshed:    t2,
+		}
+		got := MergeSnapshot(prev, next)
+		if len(got.RecentPRs) != 1 || got.RecentPRs[0].Number != 1 {
+			t.Fatalf("expected cached RecentPRs preserved, got %+v", got.RecentPRs)
+		}
+		if got.PRsErr != "gh pr list failed" {
+			t.Fatalf("expected PRsErr kept, got %q", got.PRsErr)
+		}
+		if len(got.WaitingForReview) != 1 || got.WaitingForReview[0].Number != 20 {
+			t.Fatalf("expected fresh WaitingForReview, got %+v", got.WaitingForReview)
+		}
+		if !got.LastRefreshed.Equal(t2) {
+			t.Fatalf("expected LastRefreshed updated to %v, got %v", t2, got.LastRefreshed)
+		}
+	})
+
+	t.Run("total failure preserves all cached slices and prev LastRefreshed", func(t *testing.T) {
+		next := Snapshot{
+			RepoContext:   RepoContext{Owner: "gcg", Name: "ghp", Path: "/repo", IsGitRepo: true},
+			PRsErr:        "auth failed",
+			ReviewsErr:    "auth failed",
+			IssuesErr:     "auth failed",
+			LastRefreshed: t2,
+		}
+		got := MergeSnapshot(prev, next)
+		if len(got.RecentPRs) != 1 || len(got.WaitingForReview) != 1 || len(got.AssignedIssues) != 1 {
+			t.Fatalf("expected all cached slices preserved, got prs=%d reviews=%d issues=%d", len(got.RecentPRs), len(got.WaitingForReview), len(got.AssignedIssues))
+		}
+		if got.IssuesRepo != "gcg/issues" {
+			t.Fatalf("expected prev IssuesRepo preserved on IssuesErr, got %q", got.IssuesRepo)
+		}
+		if !got.LastRefreshed.Equal(t1) {
+			t.Fatalf("expected prev LastRefreshed %v preserved on total failure, got %v", t1, got.LastRefreshed)
+		}
+	})
+
+	t.Run("non-git CWD with only reviews attempted and failing keeps prev LastRefreshed", func(t *testing.T) {
+		prevNonGit := Snapshot{
+			RepoContext:      RepoContext{Name: "tmp", Path: "/tmp", IsGitRepo: false},
+			WaitingForReview: []PullRequest{{Number: 2, Title: "Cached Review"}},
+			LastRefreshed:    t1,
+		}
+		nextNonGit := Snapshot{
+			RepoContext:   RepoContext{Name: "tmp", Path: "/tmp", IsGitRepo: false},
+			ReviewsErr:    "not logged in",
+			LastRefreshed: t2,
+		}
+		got := MergeSnapshot(prevNonGit, nextNonGit)
+		if len(got.WaitingForReview) != 1 {
+			t.Fatalf("expected cached WaitingForReview preserved")
+		}
+		if !got.LastRefreshed.Equal(t1) {
+			t.Fatalf("expected prev LastRefreshed %v preserved when only attempted section failed, got %v", t1, got.LastRefreshed)
+		}
+	})
+}

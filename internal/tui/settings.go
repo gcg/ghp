@@ -68,6 +68,28 @@ func (m *SettingsModel) SetSize(w, h int) {
 	if h > 0 {
 		m.height = h
 	}
+	if len(m.inputs) > 1 {
+		m.inputs[1].Width = m.inputWidth(m.boxWidth())
+	}
+}
+
+func (m SettingsModel) boxWidth() int {
+	boxW := m.width - 4
+	if boxW < 32 {
+		boxW = 32
+	}
+	if boxW > 68 {
+		boxW = 68
+	}
+	return boxW
+}
+
+func (m SettingsModel) inputWidth(boxW int) int {
+	w := boxW - 26
+	if w < 6 {
+		w = 6
+	}
+	return w
 }
 
 func (m SettingsModel) Init() tea.Cmd {
@@ -217,13 +239,7 @@ func (m SettingsModel) Saved() bool {
 }
 
 func (m SettingsModel) View() string {
-	boxW := m.width - 4
-	if boxW > 56 {
-		boxW = 56
-	}
-	if boxW < 28 {
-		boxW = 28
-	}
+	boxW := m.boxWidth()
 	boxH := 10
 
 	lblStyle := lipgloss.NewStyle().Width(18)
@@ -236,7 +252,9 @@ func (m SettingsModel) View() string {
 		refreshLine = lblStyle.Render("Refresh interval:") + "  < " + m.refreshInterval + " >"
 	}
 
-	issuesView := m.inputs[1].View()
+	ti := m.inputs[1]
+	ti.Width = m.inputWidth(boxW)
+	issuesView := ti.View()
 	issuesLine := ""
 	if m.activeField == 1 {
 		issuesLine = activeLblStyle.Render("Issues repo:") + " " + issuesView
@@ -249,7 +267,7 @@ func (m SettingsModel) View() string {
 		errMsgLine = "\n" + styleDanger.Render("Error: "+m.errMsg)
 	}
 
-	body := "\n" + refreshLine + "\n\n" + issuesLine + errMsgLine + "\n\n" + styleMuted.Render("tab/arrows navigate · space cycle · enter save · esc cancel")
+	body := "\n" + refreshLine + "\n\n" + issuesLine + errMsgLine + "\n\n" + styleMuted.Render("tab move · space cycle · enter save · esc cancel")
 
 	pane := renderTitledPane("Settings", "enter save · esc cancel", body, boxW, boxH, true)
 	w := m.width

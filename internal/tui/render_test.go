@@ -175,3 +175,134 @@ func TestRenderDashboardBodyWidthAndUnicode(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderNonGitHidesAssignedIssuesAndShowsIssuesRepoHeader(t *testing.T) {
+	t.Run("non-git CWD without issues repo hides ASSIGNED ISSUES", func(t *testing.T) {
+		snap := model.Snapshot{
+			RepoContext: model.RepoContext{
+				Name:      "somedir",
+				Path:      "/tmp/somedir",
+				IsGitRepo: false,
+			},
+		}
+		lines, itemLineMap := renderDashboardBody(snap, 0, 80, true)
+		joined := strings.Join(lines, "\n")
+		if strings.Contains(joined, "ASSIGNED ISSUES") {
+			t.Fatalf("expected ASSIGNED ISSUES hidden in non-git CWD without IssuesRepo, got:\n%s", joined)
+		}
+		if len(itemLineMap) != len(SelectableItems(snap)) {
+			t.Fatalf("itemLineMap len %d != SelectableItems len %d", len(itemLineMap), len(SelectableItems(snap)))
+		}
+	})
+
+	t.Run("non-git CWD with IssuesRepo shows repo in header", func(t *testing.T) {
+		snap := model.Snapshot{
+			RepoContext: model.RepoContext{
+				Name:      "somedir",
+				Path:      "/tmp/somedir",
+				IsGitRepo: false,
+			},
+			IssuesRepo: "Poltio/issues",
+		}
+		lines, _ := renderDashboardBody(snap, 0, 80, true)
+		joined := strings.Join(lines, "\n")
+		if !strings.Contains(joined, "ASSIGNED ISSUES · Poltio/issues (0)") {
+			t.Fatalf("expected header with IssuesRepo, got:\n%s", joined)
+		}
+	})
+}
+
+func TestRenderErrorPreservesCachedItemsAndItemLineMap(t *testing.T) {
+	snap := model.Snapshot{
+		RepoContext: model.RepoContext{
+			Owner:     "gcg",
+			Name:      "ghp",
+			IsGitRepo: true,
+			Branch:    "main",
+		},
+		IssuesRepo: "gcg/issues",
+		PRsErr:     "gh pr failed",
+		ReviewsErr: "gh api failed",
+		IssuesErr:  "gh issue failed",
+		RecentPRs: []model.PullRequest{
+			{Number: 1, Title: "Cached PR", URL: "https://github.com/gcg/ghp/pull/1", State: "OPEN", Author: "gcg"},
+		},
+		WaitingForReview: []model.PullRequest{
+			{Number: 2, Title: "Cached Review", URL: "https://github.com/gcg/other/pull/2", State: "OPEN", Author: "alice", Repository: "gcg/other"},
+		},
+		AssignedIssues: []model.Issue{
+			{Number: 3, Title: "Cached Issue", URL: "https://github.com/gcg/issues/3", State: "OPEN", Author: "bob"},
+		},
+	}
+
+	lines, itemLineMap := renderDashboardBody(snap, 1, 90, true)
+	items := SelectableItems(snap)
+	if len(itemLineMap) != len(items) || len(items) != 3 {
+		t.Fatalf("expected 3 items in both itemLineMap (%d) and SelectableItems (%d)", len(itemLineMap), len(items))
+	}
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"Error: gh pr failed", "Cached PR", "Error: gh api failed", "Cached Review", "Error: gh issue failed", "Cached Issue"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected rendered body to contain %q, got:\n%s", want, joined)
+		}
+	}
+}
+
+func TestRenderSanitizesMultilineAndANSI(t *testing.T) {
+	snap := model.Snapshot{
+		RepoContext: model.RepoContext{
+			Owner:     "gcg",
+			Name:      "ghp",
+			IsGitRepo: true,
+			Branch:    "main",
+		},
+		PRsErr:     "\x1b[31mError line 1\nError line 2\r\tError line 3 " + strings.Repeat("x", 100) + "\x1b[0m",
+		ReviewsErr: "auth\nfailed\nmulti-line",
+		IssuesErr:  "issue\r\nerror",
+		RecentPRs: []model.PullRequest{
+			{Number: 1, Title: "Line1\nLine2\r\t\x1b[32mGreen\x1b[0m", URL: "https://github.com/gcg/ghp/pull/1", State: "OPEN", Author: "a\nb"},
+		},
+		AssignedIssues: []model.Issue{
+			{
+				Number: 2,
+				Title:  "Issue\nTitle\tHere",
+				URL:    "https://github.com/gcg/ghp/issues/2",
+				State:  "OPEN",
+				Author: "bob",
+				Labels: []model.Label{{Name: "bug\n\x1b[1mfast\x1b[0m", Color: "ff0000"}},
+			},
+		},
+	}
+
+	width := 70
+	lines, itemLineMap := renderDashboardBody(snap, 0, width, true)
+	items := SelectableItems(snap)
+	if len(itemLineMap) != len(items) {
+		t.Fatalf("itemLineMap len %d != SelectableItems len %d", len(itemLineMap), len(items))
+	}
+	for i, line := range lines {
+		if strings.ContainsAny(line, "\n\r") {
+			t.Errorf("line %d contains embedded newline/CR: %q", i, line)
+		}
+		if w := lipgloss.Width(line); w > width {
+			t.Errorf("line %d width %d exceeds %d: %q", i, w, width, line)
+		}
+	}
+}
+
+func TestBannerNoUnderscoresInBlockFont(t *testing.T) {
+	for r, glyph := range blockFont {
+		for rowIdx, row := range glyph {
+			if strings.Contains(row, "_") {
+				t.Errorf("blockFont[%q] row %d contains literal underscore: %q", r, rowIdx, row)
+			}
+		}
+	}
+	for _, label := range []string{"GCG/GHP", "POLTIO/API1", "0689CQSO"} {
+		lines := RenderBanner(label, 120)
+		joined := strings.Join(lines, "\n")
+		if strings.Contains(joined, "_") {
+			t.Errorf("RenderBanner(%q) contains literal underscore:\n%s", label, joined)
+		}
+	}
+}

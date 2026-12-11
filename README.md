@@ -49,7 +49,7 @@ ghp
   ```sh
   ghp --json
   ```
-- **Disable Background Auto-Refresh:**
+- **Use cached snapshot without automatic background refresh:**
   ```sh
   ghp --no-refresh
   ```
@@ -103,7 +103,7 @@ You can edit settings directly inside the TUI via the in-app settings screen (`s
 
 ## Terminal Compatibility
 
-- **Dark & Light Themes:** Automatically adapts TUI colors and Markdown rendering to your terminal's background.
+- **Dark & Light Themes:** Automatically adapts TUI colors and label contrast to your terminal's dark or light background.
 - **Color Support:** Fully respects standard `NO_COLOR` environment variables and `TERM=dumb`.
 - **Responsive Layout:** Automatically scales cleanly from narrow tmux panes (`width < 110`) to wide split screens (`width >= 110`).
 

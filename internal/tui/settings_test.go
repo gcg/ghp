@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/gcg/ghp/internal/store"
 )
 
@@ -112,5 +114,34 @@ func TestSettingsModelEmptyRepoKeyFallback(t *testing.T) {
 	saved, cancelled, cmd := model.Save()
 	if !saved || cancelled || cmd != nil {
 		t.Fatal("expected save with empty repoKey to succeed cleanly")
+	}
+}
+
+func TestSettingsViewWidthAndHelpText(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.New(tmpDir, tmpDir)
+	m := NewSettingsModel(st, "gcg/ghp")
+
+	// Wide terminal: boxW should expand up to 68 and show unclipped help text
+	m.SetSize(80, 24)
+	if m.boxWidth() != 68 {
+		t.Fatalf("expected boxWidth 68 at width 80, got %d", m.boxWidth())
+	}
+	wideInputW := m.inputs[1].Width
+	wideView := m.View()
+	if !strings.Contains(wideView, "tab move · space cycle · enter save · esc cancel") {
+		t.Fatalf("expected unclipped help text in wide Settings view, got:\n%s", wideView)
+	}
+
+	// Narrow terminal: input width should shrink and lines should not exceed terminal width
+	m.SetSize(40, 20)
+	if m.inputs[1].Width >= wideInputW {
+		t.Fatalf("expected narrow input width (%d) < wide input width (%d)", m.inputs[1].Width, wideInputW)
+	}
+	narrowView := m.View()
+	for i, line := range strings.Split(narrowView, "\n") {
+		if w := lipgloss.Width(line); w > 40 {
+			t.Errorf("narrow view line %d width %d exceeds 40: %q", i, w, line)
+		}
 	}
 }

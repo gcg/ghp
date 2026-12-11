@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,5 +197,103 @@ func TestDirForwarding(t *testing.T) {
 	}
 	if forwardedCwd != targetDir {
 		t.Errorf("expected -C directory %q to be forwarded to RunTUI, got %q", targetDir, forwardedCwd)
+	}
+}
+
+type funcRunner struct {
+	fn func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error)
+}
+
+func (f funcRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+	return f.fn(ctx, dir, name, args...)
+}
+
+func TestNonGitDefaultIssuesRepoAndPartialFailurePreservesCache(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.New(filepath.Join(tmpDir, "config"), filepath.Join(tmpDir, "cache"))
+	if err := st.SetIssuesRepo("default", "org/issues"); err != nil {
+		t.Fatalf("SetIssuesRepo failed: %v", err)
+	}
+
+	cached := model.Snapshot{
+		RepoContext:      model.RepoContext{Name: "nongit", Path: tmpDir, IsGitRepo: false},
+		IssuesRepo:       "org/issues",
+		WaitingForReview: []model.PullRequest{{Number: 42, Title: "Cached Review PR", Repository: "org/app", Author: "alice"}},
+		LastRefreshed:    time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC),
+	}
+	if err := st.SaveCache("default", cached); err != nil {
+		t.Fatalf("SaveCache failed: %v", err)
+	}
+
+	var sawIssuesRepoFlag bool
+	runner := funcRunner{
+		fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
+			if name == "git" {
+				return nil, nil, errors.New("not a git repo")
+			}
+			if name == "gh" && len(args) > 0 && args[0] == "api" {
+				return nil, []byte("gh auth required"), errors.New("exit status 1")
+			}
+			if name == "gh" && len(args) > 0 && args[0] == "issue" {
+				for i, a := range args {
+					if a == "-R" && i+1 < len(args) && args[i+1] == "org/issues" {
+						sawIssuesRepoFlag = true
+					}
+				}
+				return []byte(`[{"number":7,"title":"Fresh Issue","url":"https://github.com/org/issues/7","state":"OPEN","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"bob"},"labels":[]}]`), nil, nil
+			}
+			return nil, nil, nil
+		},
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--json", "-C", tmpDir}, &stdout, &stderr, Options{
+		Version: "v1.0.0",
+		IsTTY:   func() bool { return false },
+		Store:   st,
+		Client:  gh.NewClient(runner),
+	})
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d (stderr: %s)", code, stderr.String())
+	}
+	if !sawIssuesRepoFlag {
+		t.Fatalf("expected CLI to resolve issues_repo 'org/issues' from 'default' key in non-git CWD")
+	}
+
+	var decoded model.Snapshot
+	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
+		t.Fatalf("failed to unmarshal JSON: %v", err)
+	}
+	if decoded.ReviewsErr == "" {
+		t.Fatalf("expected ReviewsErr populated")
+	}
+	if len(decoded.WaitingForReview) != 1 || decoded.WaitingForReview[0].Number != 42 {
+		t.Fatalf("expected cached WaitingForReview preserved on error, got %+v", decoded.WaitingForReview)
+	}
+	if len(decoded.AssignedIssues) != 1 || decoded.AssignedIssues[0].Number != 7 {
+		t.Fatalf("expected fresh AssignedIssues, got %+v", decoded.AssignedIssues)
+	}
+
+	// Verify disk cache also preserved cached review PR
+	onDisk, found, err := st.LoadCache("default")
+	if err != nil || !found {
+		t.Fatalf("expected cache on disk, found=%v err=%v", found, err)
+	}
+	if len(onDisk.WaitingForReview) != 1 || onDisk.WaitingForReview[0].Number != 42 {
+		t.Fatalf("expected disk cache to preserve WaitingForReview, got %+v", onDisk.WaitingForReview)
+	}
+}
+
+func TestNoRefreshFlagDescription(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--help"}, &stdout, &stderr, Options{
+		Version: "v1.0.0",
+		IsTTY:   func() bool { return false },
+	})
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d", code)
+	}
+	if !strings.Contains(stdout.String(), "Use cached snapshot without automatic background refresh") {
+		t.Fatalf("expected updated --no-refresh help description, got:\n%s", stdout.String())
 	}
 }

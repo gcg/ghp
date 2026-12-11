@@ -2,6 +2,7 @@ package model
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -65,6 +66,7 @@ type RepoContext struct {
 // Snapshot represents a cached dashboard snapshot.
 type Snapshot struct {
 	RepoContext      RepoContext   `json:"repoContext"`
+	IssuesRepo       string        `json:"issues_repo,omitempty"`
 	RecentPRs        []PullRequest `json:"recentPRs"`
 	WaitingForReview []PullRequest `json:"waitingForReview"`
 	AssignedIssues   []Issue       `json:"assignedIssues"`
@@ -72,6 +74,41 @@ type Snapshot struct {
 	PRsErr           string        `json:"prsErr,omitempty"`
 	ReviewsErr       string        `json:"reviewsErr,omitempty"`
 	IssuesErr        string        `json:"issuesErr,omitempty"`
+}
+
+// MergeSnapshot merges a freshly fetched snapshot with a previously cached one.
+// For each section that errored in next, the previous cached slice is preserved
+// while keeping the new error message. LastRefreshed is only updated when at
+// least one attempted section succeeded (otherwise prev.LastRefreshed is kept
+// if non-zero).
+func MergeSnapshot(prev, next Snapshot) Snapshot {
+	merged := next
+
+	if merged.RepoContext.Path == "" && prev.RepoContext.Path != "" {
+		merged.RepoContext = prev.RepoContext
+	}
+
+	if next.PRsErr != "" {
+		merged.RecentPRs = prev.RecentPRs
+	}
+	if next.ReviewsErr != "" {
+		merged.WaitingForReview = prev.WaitingForReview
+	}
+	if next.IssuesErr != "" {
+		merged.AssignedIssues = prev.AssignedIssues
+		if strings.TrimSpace(merged.IssuesRepo) == "" && strings.TrimSpace(prev.IssuesRepo) != "" {
+			merged.IssuesRepo = prev.IssuesRepo
+		}
+	}
+
+	anySuccess := next.ReviewsErr == "" ||
+		(next.RepoContext.IsGitRepo && next.PRsErr == "") ||
+		((next.RepoContext.IsGitRepo || strings.TrimSpace(next.IssuesRepo) != "") && next.IssuesErr == "")
+	if !anySuccess && !prev.LastRefreshed.IsZero() {
+		merged.LastRefreshed = prev.LastRefreshed
+	}
+
+	return merged
 }
 
 // SortReviews sorts pull requests by review priority:
