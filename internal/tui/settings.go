@@ -39,7 +39,7 @@ func NewSettingsModel(st *store.Store, repoKey string) SettingsModel {
 	}
 
 	ti := textinput.New()
-	ti.Placeholder = "(current repo, e.g. Poltio/issues)"
+	ti.Placeholder = "(current repo, e.g. org/repo)"
 	ti.CharLimit = 128
 	ti.Width = 36
 	ti.PlaceholderStyle = styleMuted
@@ -269,7 +269,7 @@ func (m SettingsModel) View() string {
 
 	body := "\n" + refreshLine + "\n\n" + issuesLine + errMsgLine + "\n\n" + styleMuted.Render("tab move · space cycle · enter save · esc cancel")
 
-	pane := renderTitledPane("Settings", "enter save · esc cancel", body, boxW, boxH, true)
+	pane := renderTitledPane(styleAccent.Render("Settings"), styleMuted.Render("enter save · esc cancel"), body, boxW, boxH, true)
 	w := m.width
 	if w < 1 {
 		w = 1

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/gcg/ghp/internal/model"
 )
 
@@ -202,11 +203,11 @@ func TestRenderNonGitHidesAssignedIssuesAndShowsIssuesRepoHeader(t *testing.T) {
 				Path:      "/tmp/somedir",
 				IsGitRepo: false,
 			},
-			IssuesRepo: "Poltio/issues",
+			IssuesRepo: "acme/issues",
 		}
 		lines, _ := renderDashboardBody(snap, 0, 80, true)
 		joined := strings.Join(lines, "\n")
-		if !strings.Contains(joined, "ASSIGNED ISSUES · Poltio/issues (0)") {
+		if !strings.Contains(joined, "ASSIGNED ISSUES · acme/issues (0)") {
 			t.Fatalf("expected header with IssuesRepo, got:\n%s", joined)
 		}
 	})
@@ -298,11 +299,47 @@ func TestBannerNoUnderscoresInBlockFont(t *testing.T) {
 			}
 		}
 	}
-	for _, label := range []string{"GCG/GHP", "POLTIO/API1", "0689CQSO"} {
+	for _, label := range []string{"GCG/GHP", "ACME/API1", "0689CQSO"} {
 		lines := RenderBanner(label, 120)
 		joined := strings.Join(lines, "\n")
 		if strings.Contains(joined, "_") {
 			t.Errorf("RenderBanner(%q) contains literal underscore:\n%s", label, joined)
+		}
+	}
+}
+
+func TestRedesignLayoutAndStatusTags(t *testing.T) {
+	snap := model.Snapshot{
+		RepoContext: model.RepoContext{Owner: "gcg", Name: "ghp", Branch: "main", IsGitRepo: true},
+		RecentPRs: []model.PullRequest{
+			{Number: 3, Title: "Open PR", State: "OPEN", Author: "gcg", URL: "https://github.com/gcg/ghp/pull/3"},
+			{Number: 2, Title: "Merged PR", State: "MERGED", Author: "gcg", URL: "https://github.com/gcg/ghp/pull/2"},
+			{Number: 1, Title: "Draft PR", State: "OPEN", IsDraft: true, Author: "gcg", URL: "https://github.com/gcg/ghp/pull/1"},
+		},
+		WaitingForReview: []model.PullRequest{
+			{Number: 1554, Title: "Promo badge", Repository: "acme/widget", Author: "alice", URL: "https://github.com/acme/widget/pull/1554"},
+		},
+	}
+
+	lines, _ := renderDashboardBody(snap, 0, 90, true)
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"RECENT PRS", "WAITING FOR REVIEW", "─", "OPEN", "MERGED", "DRAFT", "widget"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected dashboard body to contain %q", want)
+		}
+	}
+	if strings.Contains(ansi.Strip(joined), "acme/widget") {
+		t.Errorf("expected short repo name 'widget' instead of 'acme/widget' in visible review row")
+	}
+
+	pane := renderTitledPane("GitHub Pulse", "synced 2s ago", joined, 100, 24, true)
+	paneLines := strings.Split(pane, "\n")
+	if !strings.Contains(paneLines[0], "GitHub Pulse") {
+		t.Errorf("expected top border to contain 'GitHub Pulse', got %q", paneLines[0])
+	}
+	for i, l := range paneLines {
+		if w := lipgloss.Width(l); w != 100 {
+			t.Errorf("pane line %d width %d != 100", i, w)
 		}
 	}
 }

@@ -8,7 +8,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/gcg/ghp/internal/gh"
 	"github.com/gcg/ghp/internal/model"
@@ -144,9 +143,13 @@ func NewApp(opts AppOptions) *App {
 }
 
 func (a *App) bodyWidth() int {
-	w := a.width - 2
+	hPad := paneHorizontalPadding(a.width)
+	w := a.width - 2 - (2 * hPad)
 	if w < 10 {
-		return a.width
+		w = a.width - 2
+	}
+	if w < 1 {
+		return 1
 	}
 	return w
 }
@@ -536,22 +539,14 @@ func (a *App) View() string {
 
 	metaStr := ""
 	if a.refreshing {
-		metaStr = "refreshing…"
+		metaStr = styleWarn.Render("refreshing…")
 	} else if !a.snap.LastRefreshed.IsZero() {
-		metaStr = "synced " + model.FormatRelativeTime(a.snap.LastRefreshed, a.nowFunc())
+		metaStr = styleMuted.Render("synced " + model.FormatRelativeTime(a.snap.LastRefreshed, a.nowFunc()))
 	}
 
-	boxedPane := renderTitledPane("GHP", metaStr, bodyContent, a.width, paneH, true)
+	boxedPane := renderTitledPane(styleAccent.Render("GitHub Pulse"), metaStr, bodyContent, a.width, paneH, true)
 
-	footer := "j/k move  o open  r refresh  s settings  a about  q quit"
-	if a.statusMsg != "" {
-		footer = a.statusMsg
-	}
-	if ansi.StringWidth(footer) > a.width {
-		footer = ansi.Truncate(footer, a.width, "")
-	} else if pad := a.width - ansi.StringWidth(footer); pad > 0 {
-		footer += strings.Repeat(" ", pad)
-	}
+	footer := renderFooterBar(a.statusMsg, a.width)
 
 	baseView := boxedPane + "\n" + footer
 

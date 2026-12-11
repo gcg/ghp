@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/gcg/ghp/internal/model"
 )
@@ -55,25 +56,40 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 		contentWidth = width
 	}
 
-	repoLabel := "GHP"
+	// Top breathing room inside the pane.
+	lines = append(lines, "")
+
+	repoLabel := "GitHub Pulse"
 	if snap.RepoContext.Owner != "" && snap.RepoContext.Name != "" {
 		repoLabel = snap.RepoContext.Owner + "/" + snap.RepoContext.Name
+	} else if snap.RepoContext.Name != "" {
+		repoLabel = snap.RepoContext.Name
 	}
-	bannerLines := RenderBanner(repoLabel, contentWidth)
+	bannerLines := RenderBanner(repoLabel, width)
 	for _, bl := range bannerLines {
-		lines = append(lines, centerText(bl, width))
+		lines = append(lines, centerText(styleAccent.Render(bl), width))
 	}
 
 	var subParts []string
-	if snap.RepoContext.IsGitRepo {
-		bInfo := snap.RepoContext.Branch
-		if snap.RepoContext.Ahead > 0 || snap.RepoContext.Behind > 0 {
-			bInfo += fmt.Sprintf(" ↑%d ↓%d", snap.RepoContext.Ahead, snap.RepoContext.Behind)
+	if snap.RepoContext.Owner != "" && snap.RepoContext.Name != "" {
+		subParts = append(subParts, styleMuted.Render(snap.RepoContext.Owner+"/"+snap.RepoContext.Name))
+	}
+	if snap.RepoContext.IsGitRepo && snap.RepoContext.Branch != "" {
+		branchPart := styleCyan.Render(snap.RepoContext.Branch)
+		if snap.RepoContext.Ahead > 0 {
+			branchPart += " " + styleSuccess.Render(fmt.Sprintf("↑%d", snap.RepoContext.Ahead))
 		}
-		subParts = append(subParts, styleCyan.Render(bInfo))
+		if snap.RepoContext.Behind > 0 {
+			branchPart += " " + styleDanger.Render(fmt.Sprintf("↓%d", snap.RepoContext.Behind))
+		}
+		if bp := model.FindBranchPR(snap.RepoContext.Branch, snap.RecentPRs); bp != nil {
+			_, stStyle, _ := prStatusMeta(*bp)
+			branchPart += " " + stStyle.Render(fmt.Sprintf("#%d", bp.Number))
+		}
+		subParts = append(subParts, branchPart)
 	}
 	if len(subParts) > 0 {
-		subLine := strings.Join(subParts, "   ")
+		subLine := strings.Join(subParts, styleMuted.Render("  ·  "))
 		lines = append(lines, centerText(subLine, width))
 	}
 	lines = append(lines, "")
@@ -84,7 +100,7 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 		return idx == selectedIdx
 	}
 
-	addRow := func(section string, rowText string, url string, isSel bool) {
+	addRow := func(rowText string, isSel bool) {
 		cursor := "  "
 		if isSel {
 			cursor = styleAccent.Render("▸ ")
@@ -101,8 +117,7 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 	}
 
 	if snap.RepoContext.IsGitRepo {
-		header := fmt.Sprintf("RECENT PRS (%d)", len(snap.RecentPRs))
-		lines = append(lines, styleSection.Render(header))
+		lines = append(lines, renderSectionHeader("RECENT PRS", len(snap.RecentPRs), "", styleSectionPR, width))
 		if snap.PRsErr != "" {
 			lines = append(lines, styleDanger.Render("  Error: "+truncateError(snap.PRsErr, width)))
 		}
@@ -111,17 +126,21 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 				lines = append(lines, styleMuted.Render("  No recent PRs"))
 			}
 		} else {
+			numCol := maxPRNumWidth(snap.RecentPRs)
 			for _, pr := range snap.RecentPRs {
 				isSel := isSelected(globalItemIdx)
-				rowStr := renderPRRow(pr, contentWidth, darkBg)
-				addRow("recentPRs", rowStr, pr.URL, isSel)
+				rowStr := renderPRRow(pr, numCol, contentWidth, isSel)
+				addRow(rowStr, isSel)
 			}
 		}
 		lines = append(lines, "")
 	}
 
-	reviewHeader := fmt.Sprintf("WAITING FOR REVIEW (%d)", len(snap.WaitingForReview))
-	lines = append(lines, styleSection.Render(reviewHeader))
+	reviewStyle := styleSection
+	if len(snap.WaitingForReview) > 0 {
+		reviewStyle = styleSectionReview
+	}
+	lines = append(lines, renderSectionHeader("WAITING FOR REVIEW", len(snap.WaitingForReview), "", reviewStyle, width))
 	if snap.ReviewsErr != "" {
 		lines = append(lines, styleDanger.Render("  Error: "+truncateError(snap.ReviewsErr, width)))
 	}
@@ -130,21 +149,19 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 			lines = append(lines, styleMuted.Render("  No PRs waiting for your review"))
 		}
 	} else {
+		repoCol, numCol := reviewColumnWidths(snap.WaitingForReview)
 		for _, pr := range snap.WaitingForReview {
 			isSel := isSelected(globalItemIdx)
-			rowStr := renderReviewRow(pr, contentWidth, darkBg)
-			addRow("waitingForReview", rowStr, pr.URL, isSel)
+			rowStr := renderReviewRow(pr, repoCol, numCol, contentWidth, isSel)
+			addRow(rowStr, isSel)
 		}
 	}
 	lines = append(lines, "")
 
 	showIssues := snap.RepoContext.IsGitRepo || strings.TrimSpace(snap.IssuesRepo) != "" || len(snap.AssignedIssues) > 0 || snap.IssuesErr != ""
 	if showIssues {
-		issueTitle := fmt.Sprintf("ASSIGNED ISSUES (%d)", len(snap.AssignedIssues))
-		if issuesRepo := sanitizeSingleLine(snap.IssuesRepo); issuesRepo != "" {
-			issueTitle = fmt.Sprintf("ASSIGNED ISSUES · %s (%d)", issuesRepo, len(snap.AssignedIssues))
-		}
-		lines = append(lines, styleSection.Render(issueTitle))
+		extra := sanitizeSingleLine(snap.IssuesRepo)
+		lines = append(lines, renderSectionHeader("ASSIGNED ISSUES", len(snap.AssignedIssues), extra, styleSectionIssue, width))
 		if snap.IssuesErr != "" {
 			lines = append(lines, styleDanger.Render("  Error: "+truncateError(snap.IssuesErr, width)))
 		}
@@ -153,10 +170,11 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 				lines = append(lines, styleMuted.Render("  No assigned issues"))
 			}
 		} else {
+			numCol := maxIssueNumWidth(snap.AssignedIssues)
 			for _, issue := range snap.AssignedIssues {
 				isSel := isSelected(globalItemIdx)
-				rowStr := renderIssueRow(issue, contentWidth, darkBg)
-				addRow("assignedIssues", rowStr, issue.URL, isSel)
+				rowStr := renderIssueRow(issue, numCol, contentWidth, darkBg, isSel)
+				addRow(rowStr, isSel)
 			}
 		}
 	}
@@ -164,40 +182,142 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 	return lines, itemLineMap
 }
 
-func renderPRRow(pr model.PullRequest, width int, darkBg bool) string {
-	stateSym := "●"
-	stateStyle := styleSuccess
-	if pr.IsDraft {
-		stateSym = "◌"
-		stateStyle = styleMuted
-	} else if pr.State == "MERGED" {
-		stateSym = "✔"
-		stateStyle = stylePurple
-	} else if pr.State == "CLOSED" {
-		stateSym = "✕"
-		stateStyle = styleDanger
+func renderSectionHeader(label string, count int, extra string, labelStyle lipgloss.Style, width int) string {
+	title := labelStyle.Render(label)
+	if extra != "" {
+		title += styleMuted.Render(" · " + extra)
 	}
+	countStr := styleMuted.Render(fmt.Sprintf(" (%d)", count))
+	prefix := title + countStr
+	prefixW := ansi.StringWidth(prefix)
+	ruleLen := width - prefixW - 1
+	if ruleLen < 2 {
+		return ansi.Truncate(prefix, width, "…")
+	}
+	return prefix + " " + styleDivider.Render(strings.Repeat("─", ruleLen))
+}
+
+func prStatusMeta(pr model.PullRequest) (sym string, stStyle lipgloss.Style, tag string) {
+	switch {
+	case pr.IsDraft:
+		return "◌", styleMuted, "DRAFT "
+	case pr.State == "MERGED":
+		return "✓", stylePurple, "MERGED"
+	case pr.State == "CLOSED":
+		return "×", styleDanger, "CLOSED"
+	default:
+		return "●", styleSuccess, "OPEN  "
+	}
+}
+
+func reviewStatusMeta(pr model.PullRequest) (sym string, stStyle lipgloss.Style, mutedTitle bool) {
+	switch {
+	case pr.IsDraft:
+		return "◌", styleMuted, true
+	case pr.ReviewDecision == "APPROVED":
+		return "✓", styleSuccess, true
+	case pr.ReviewDecision == "CHANGES_REQUESTED":
+		return "×", styleDanger, false
+	default:
+		return "●", styleWarn, false
+	}
+}
+
+func checkBadge(cs model.CheckState) string {
+	switch cs {
+	case model.CheckSuccess:
+		return " " + styleSuccess.Render("✓")
+	case model.CheckFailure:
+		return " " + styleDanger.Render("×")
+	case model.CheckPending:
+		return " " + styleWarn.Render("○")
+	default:
+		return ""
+	}
+}
+
+func shortRepoName(repo string) string {
+	repo = sanitizeSingleLine(repo)
+	if idx := strings.LastIndex(repo, "/"); idx >= 0 && idx+1 < len(repo) {
+		return repo[idx+1:]
+	}
+	return repo
+}
+
+func maxPRNumWidth(prs []model.PullRequest) int {
+	w := 0
+	for _, pr := range prs {
+		if n := len(fmt.Sprintf("#%d", pr.Number)); n > w {
+			w = n
+		}
+	}
+	return w
+}
+
+func maxIssueNumWidth(issues []model.Issue) int {
+	w := 0
+	for _, iss := range issues {
+		if n := len(fmt.Sprintf("#%d", iss.Number)); n > w {
+			w = n
+		}
+	}
+	return w
+}
+
+func reviewColumnWidths(prs []model.PullRequest) (repoCol, numCol int) {
+	for _, pr := range prs {
+		if rw := ansi.StringWidth(shortRepoName(pr.Repository)); rw > repoCol {
+			repoCol = rw
+		}
+		if nw := len(fmt.Sprintf("#%d", pr.Number)); nw > numCol {
+			numCol = nw
+		}
+	}
+	if repoCol > 16 {
+		repoCol = 16
+	}
+	return repoCol, numCol
+}
+
+func padRight(s string, width int) string {
+	w := ansi.StringWidth(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
+func renderPRRow(pr model.PullRequest, numCol, width int, isSel bool) string {
+	sym, stStyle, tag := prStatusMeta(pr)
+	showTag := width >= 54
 
 	badges := ""
 	if pr.ReviewDecision == "APPROVED" {
 		badges += " " + styleSuccess.Render("✓")
 	} else if pr.ReviewDecision == "CHANGES_REQUESTED" {
-		badges += " " + styleDanger.Render("✗")
+		badges += " " + styleDanger.Render("×")
 	}
-
-	if pr.CheckState == model.CheckSuccess {
-		badges += " " + styleSuccess.Render("✓")
-	} else if pr.CheckState == model.CheckFailure {
-		badges += " " + styleDanger.Render("✗")
-	} else if pr.CheckState == model.CheckPending {
-		badges += " " + styleWarn.Render("◔")
-	}
+	badges += checkBadge(pr.CheckState)
 
 	author := sanitizeSingleLine(pr.Author)
 	title := sanitizeSingleLine(pr.Title)
-	authorStr := styleMuted.Render("@" + author)
-	fixedPrefixWidth := ansi.StringWidth(stateSym) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", pr.Number)) + 1
-	fixedSuffixWidth := ansi.StringWidth(badges) + 1 + ansi.StringWidth("@"+author)
+	authorPlain := ""
+	authorStr := ""
+	if author != "" {
+		authorPlain = "@" + author
+		authorStr = styleMuted.Render(authorPlain)
+	}
+
+	numPlain := padRight(fmt.Sprintf("#%d", pr.Number), numCol)
+	tagW := 0
+	if showTag {
+		tagW = ansi.StringWidth(tag) + 1
+	}
+	fixedPrefixWidth := ansi.StringWidth(sym) + 1 + tagW + ansi.StringWidth(numPlain) + 1
+	fixedSuffixWidth := ansi.StringWidth(badges)
+	if authorPlain != "" {
+		fixedSuffixWidth += 1 + ansi.StringWidth(authorPlain)
+	}
 
 	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
 	if titleBudget < 5 {
@@ -205,31 +325,50 @@ func renderPRRow(pr model.PullRequest, width int, darkBg bool) string {
 	}
 	truncTitle := ansi.Truncate(title, titleBudget, "…")
 
-	numStr := hyperlink(pr.URL, fmt.Sprintf("#%d", pr.Number))
-	titleStr := hyperlink(pr.URL, truncTitle)
+	titleStyle := styleRow
+	if isSel {
+		titleStyle = styleRowSelected
+	} else if pr.IsDraft || pr.State == "MERGED" || pr.State == "CLOSED" {
+		titleStyle = styleRowMuted
+	}
 
-	leftContent := fmt.Sprintf("%s %s %s%s", stateStyle.Render(stateSym), numStr, titleStr, badges)
-	rightContent := authorStr
+	numStr := hyperlink(pr.URL, stStyle.Render(numPlain))
+	titleStr := hyperlink(pr.URL, titleStyle.Render(truncTitle))
 
-	return layoutRow(leftContent, rightContent, width)
+	var leftContent string
+	if showTag {
+		leftContent = fmt.Sprintf("%s %s %s %s%s", stStyle.Render(sym), stStyle.Render(tag), numStr, titleStr, badges)
+	} else {
+		leftContent = fmt.Sprintf("%s %s %s%s", stStyle.Render(sym), numStr, titleStr, badges)
+	}
+
+	return layoutRow(leftContent, authorStr, width)
 }
 
-func renderReviewRow(pr model.PullRequest, width int, darkBg bool) string {
-	repo := sanitizeSingleLine(pr.Repository)
-	repoStyle := repoColorStyle(repo)
-	repoStr := repoStyle.Render(repo)
-	stateSym := "●"
-	stateStyle := styleSuccess
-	if pr.IsDraft {
-		stateSym = "◌"
-		stateStyle = styleMuted
-	}
+func renderReviewRow(pr model.PullRequest, repoCol, numCol, width int, isSel bool) string {
+	repoShort := shortRepoName(pr.Repository)
+	repoTrunc := ansi.Truncate(repoShort, repoCol, "…")
+	repoPadded := padRight(repoTrunc, repoCol)
+	repoStr := repoColorStyle(repoShort).Render(repoPadded)
+
+	sym, stStyle, mutedTitle := reviewStatusMeta(pr)
+	badges := checkBadge(pr.CheckState)
 
 	author := sanitizeSingleLine(pr.Author)
 	title := sanitizeSingleLine(pr.Title)
-	authorStr := styleMuted.Render("@" + author)
-	fixedPrefixWidth := ansi.StringWidth(repo) + 1 + ansi.StringWidth(stateSym) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", pr.Number)) + 1
-	fixedSuffixWidth := 1 + ansi.StringWidth("@"+author)
+	authorPlain := ""
+	authorStr := ""
+	if author != "" {
+		authorPlain = "@" + author
+		authorStr = styleMuted.Render(authorPlain)
+	}
+
+	numPlain := padRight(fmt.Sprintf("#%d", pr.Number), numCol)
+	fixedPrefixWidth := ansi.StringWidth(sym) + 1 + repoCol + 1 + ansi.StringWidth(numPlain) + 1
+	fixedSuffixWidth := ansi.StringWidth(badges)
+	if authorPlain != "" {
+		fixedSuffixWidth += 1 + ansi.StringWidth(authorPlain)
+	}
 
 	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
 	if titleBudget < 5 {
@@ -237,18 +376,23 @@ func renderReviewRow(pr model.PullRequest, width int, darkBg bool) string {
 	}
 	truncTitle := ansi.Truncate(title, titleBudget, "…")
 
-	numStr := hyperlink(pr.URL, fmt.Sprintf("#%d", pr.Number))
-	titleStr := hyperlink(pr.URL, truncTitle)
+	titleStyle := styleRow
+	if isSel {
+		titleStyle = styleRowSelected
+	} else if mutedTitle {
+		titleStyle = styleRowMuted
+	}
 
-	leftContent := fmt.Sprintf("%s %s %s %s", repoStr, stateStyle.Render(stateSym), numStr, titleStr)
-	rightContent := authorStr
+	numStr := hyperlink(pr.URL, stStyle.Render(numPlain))
+	titleStr := hyperlink(pr.URL, titleStyle.Render(truncTitle))
 
-	return layoutRow(leftContent, rightContent, width)
+	leftContent := fmt.Sprintf("%s %s %s %s%s", stStyle.Render(sym), repoStr, numStr, titleStr, badges)
+	return layoutRow(leftContent, authorStr, width)
 }
 
-func renderIssueRow(issue model.Issue, width int, darkBg bool) string {
+func renderIssueRow(issue model.Issue, numCol, width int, darkBg, isSel bool) string {
 	icon := "●"
-	iconStyle := styleSuccess
+	iconStyle := styleCyan
 	isUrgent := false
 	for _, lbl := range issue.Labels {
 		lname := strings.ToLower(lbl.Name)
@@ -259,6 +403,8 @@ func renderIssueRow(issue model.Issue, width int, darkBg bool) string {
 	if isUrgent {
 		icon = "!"
 		iconStyle = styleDanger
+	} else if len(issue.Labels) > 0 && issue.Labels[0].Color != "" {
+		iconStyle = labelHexStyle(issue.Labels[0].Color, darkBg)
 	}
 
 	var labelChips []string
@@ -272,16 +418,15 @@ func renderIssueRow(issue model.Issue, width int, darkBg bool) string {
 		labelChips = append(labelChips, lStyle.Render(chipText))
 		chipsTextW += ansi.StringWidth(chipText) + 1
 	}
-	chipsStr := ""
-	if len(labelChips) > 0 {
-		chipsStr = " " + strings.Join(labelChips, " ")
-	}
-
-	author := sanitizeSingleLine(issue.Author)
+	chipsStr := strings.Join(labelChips, " ")
 	title := sanitizeSingleLine(issue.Title)
-	authorStr := styleMuted.Render("@" + author)
-	fixedPrefixWidth := ansi.StringWidth(icon) + 1 + ansi.StringWidth(fmt.Sprintf("#%d", issue.Number)) + 1
-	fixedSuffixWidth := chipsTextW + 1 + ansi.StringWidth("@"+author)
+
+	numPlain := padRight(fmt.Sprintf("#%d", issue.Number), numCol)
+	fixedPrefixWidth := ansi.StringWidth(icon) + 1 + ansi.StringWidth(numPlain) + 1
+	fixedSuffixWidth := 0
+	if chipsTextW > 0 {
+		fixedSuffixWidth = chipsTextW + 1
+	}
 
 	titleBudget := width - fixedPrefixWidth - fixedSuffixWidth
 	if titleBudget < 5 {
@@ -289,13 +434,16 @@ func renderIssueRow(issue model.Issue, width int, darkBg bool) string {
 	}
 	truncTitle := ansi.Truncate(title, titleBudget, "…")
 
-	numStr := hyperlink(issue.URL, fmt.Sprintf("#%d", issue.Number))
-	titleStr := hyperlink(issue.URL, truncTitle)
+	titleStyle := styleRow
+	if isSel {
+		titleStyle = styleRowSelected
+	}
 
-	leftContent := fmt.Sprintf("%s %s %s%s", iconStyle.Render(icon), numStr, titleStr, chipsStr)
-	rightContent := authorStr
+	numStr := hyperlink(issue.URL, iconStyle.Render(numPlain))
+	titleStr := hyperlink(issue.URL, titleStyle.Render(truncTitle))
 
-	return layoutRow(leftContent, rightContent, width)
+	leftContent := fmt.Sprintf("%s %s %s", iconStyle.Render(icon), numStr, titleStr)
+	return layoutRow(leftContent, chipsStr, width)
 }
 
 func sanitizeSingleLine(s string) string {
@@ -325,6 +473,12 @@ func centerText(s string, width int) string {
 func layoutRow(left, right string, width int) string {
 	leftW := ansi.StringWidth(left)
 	rightW := ansi.StringWidth(right)
+	if rightW == 0 {
+		if leftW > width {
+			return ansi.Truncate(left, width, "…")
+		}
+		return left
+	}
 	avail := width - rightW - 1
 	if avail < 2 {
 		avail = 2

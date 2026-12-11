@@ -1,6 +1,24 @@
-# ghp (*GitHub Pulse / Pane*)
+# GitHub Pulse (`ghp`)
 
-`ghp` is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests, pull requests waiting for your review across all repositories, and your assigned issues via the `gh` CLI with local caching and a persistent config file.
+**GitHub Pulse** (`ghp`) is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests (open, draft, merged, closed, with review & CI check badges), pull requests waiting for your review across all repositories, and your assigned issues via the `gh` CLI with local caching and a persistent config file.
+
+### Dark Mode
+
+![GitHub Pulse TUI — Dark Mode](docs/screenshots/tui-dark.png)
+
+### Light Mode
+
+![GitHub Pulse TUI — Light Mode](docs/screenshots/tui-light.png)
+
+> GitHub Pulse uses your terminal or tmux ANSI 0–15 palette and contrast-adjusted GitHub label colors, so it adapts automatically to dark and light themes.
+
+### Settings Modal
+
+![GitHub Pulse TUI — Settings Modal](docs/screenshots/tui-settings-dark.png)
+
+### Narrow tmux Pane
+
+<img src="docs/screenshots/tui-narrow-dark.png" alt="GitHub Pulse TUI — Narrow Pane" width="600" />
 
 ---
 
@@ -74,8 +92,8 @@ ghp
 ```yaml
 refresh_interval: 5m
 repos:
-  Poltio/api1:
-    issues_repo: Poltio/issues
+  org/app:
+    issues_repo: org/issues
 ```
 
 You can edit settings directly inside the TUI via the in-app settings screen (`s` or `,`) without editing files manually.
