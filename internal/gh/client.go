@@ -51,10 +51,7 @@ type jsonRepo struct {
 }
 
 type jsonCheckRollup struct {
-	State string `json:"state"` // GraphQL rollup state or REST rollup array/object
-	// For REST API (gh pr list --json statusCheckRollup), statusCheckRollup might be a list of objects or a string or object.
-	// Actually gh CLI documentation / github REST API returns statusCheckRollup as an array or object depending on version,
-	// but let's handle both or flexible unmarshaling if needed, or parse state.
+	State string `json:"state"`
 }
 
 // UnmarshalJSON custom unmarshaler for jsonCheckRollup to handle various gh CLI JSON outputs for statusCheckRollup
@@ -389,11 +386,3 @@ func (c *Client) FetchAssignedIssues(ctx context.Context, cwd, issuesRepo string
 	}
 	return issues, nil
 }
-
-// SnapshotExt extends model.Snapshot to include section error fields if required by task description / tests.
-// Let's check what model.Snapshot has. In internal/model/types.go:
-// type Snapshot struct { RepoContext RepoContext, RecentPRs []PullRequest, WaitingForReview []PullRequest, AssignedIssues []Issue, LastRefreshed time.Time }
-// Wait, does task description mention PRsErr, ReviewsErr, IssuesErr?
-// Task description: "storing per-section error strings ('PRsErr', 'ReviewsErr', 'IssuesErr') without failing other sections, and setting 'FetchedAt: time.Now()'."
-// Wait! Let's check if model.Snapshot or a local Snapshot struct or fields are expected. Let's inspect model/types.go or check if we should check model definition or add fields if needed.
-// Wait, model/types.go has LastRefreshed time.Time. Does it have PRsErr, ReviewsErr, IssuesErr? Let's check model/types.go lines 61-68.

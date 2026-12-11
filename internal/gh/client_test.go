@@ -133,7 +133,12 @@ func TestCheckRollup_Reductions(t *testing.T) {
 func TestFetchWaitingReviews(t *testing.T) {
 	fr := &fakeRunner{
 		fn: func(ctx context.Context, dir, name string, args ...string) ([]byte, []byte, error) {
-			resp := `{"data":{"search":{"nodes":[{"number":10,"title":"Review PR","url":"https://github.com/o/r/pull/10","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"repository":{"nameWithOwner":"o/r"},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}]}}}`
+			resp := `{"data":{"search":{"nodes":[
+				{"number":1,"title":"Draft PR","url":"https://github.com/o/r/pull/1","isDraft":true,"reviewDecision":"","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"repository":{"nameWithOwner":"o/r"},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
+				{"number":2,"title":"Approved PR","url":"https://github.com/o/r/pull/2","isDraft":false,"reviewDecision":"APPROVED","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"repository":{"nameWithOwner":"o/r"},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
+				{"number":3,"title":"Changes Requested PR","url":"https://github.com/o/r/pull/3","isDraft":false,"reviewDecision":"CHANGES_REQUESTED","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"repository":{"nameWithOwner":"o/r"},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
+				{"number":4,"title":"Review Required PR","url":"https://github.com/o/r/pull/4","isDraft":false,"reviewDecision":"REVIEW_REQUIRED","updatedAt":"2026-12-11T12:00:00Z","author":{"login":"u"},"repository":{"nameWithOwner":"o/r"},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}}
+			]}}}`
 			return []byte(resp), nil, nil
 		},
 	}
@@ -142,14 +147,21 @@ func TestFetchWaitingReviews(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(prs) != 1 {
-		t.Fatalf("expected 1 PR, got %d", len(prs))
+	if len(prs) != 4 {
+		t.Fatalf("expected 4 PRs, got %d", len(prs))
 	}
-	if prs[0].CheckState != model.CheckSuccess {
-		t.Errorf("expected CheckSuccess, got %s", prs[0].CheckState)
+	// Priority order: Review Required (1) < Changes Requested (2) < Approved (3) < Draft (4)
+	if prs[0].Number != 4 || prs[0].CheckState != model.CheckFailure {
+		t.Errorf("expected first PR to be #4 with CheckFailure, got #%d with %s", prs[0].Number, prs[0].CheckState)
 	}
-	if prs[0].Repository != "o/r" {
-		t.Errorf("expected repository 'o/r', got %s", prs[0].Repository)
+	if prs[1].Number != 3 {
+		t.Errorf("expected second PR to be #3 (Changes Requested), got #%d", prs[1].Number)
+	}
+	if prs[2].Number != 2 {
+		t.Errorf("expected third PR to be #2 (Approved), got #%d", prs[2].Number)
+	}
+	if prs[3].Number != 1 {
+		t.Errorf("expected fourth PR to be #1 (Draft), got #%d", prs[3].Number)
 	}
 }
 
