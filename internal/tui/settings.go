@@ -1,0 +1,212 @@
+package tui
+
+import (
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/gcg/ghp/internal/store"
+)
+
+type SettingsModel struct {
+	store           *store.Store
+	repoKey         string
+	refreshInterval string
+	inputs          []textinput.Model
+	activeField     int
+	saved           bool
+	cancelled       bool
+}
+
+func NewSettingsModel(st *store.Store, repoKey string) SettingsModel {
+	cfg := store.DefaultConfig()
+	if st != nil {
+		if c, err := st.LoadConfig(); err == nil {
+			cfg = c
+		}
+	}
+	if cfg.RefreshInterval == "" {
+		cfg.RefreshInterval = "5m"
+	}
+
+	ti := textinput.New()
+	ti.Placeholder = "(current repo, e.g. Poltio/issues)"
+	ti.CharLimit = 128
+	ti.Width = 36
+	ti.PlaceholderStyle = styleMuted
+	ti.TextStyle = lipgloss.NewStyle()
+
+	if st != nil {
+		ti.SetValue(st.ResolveIssuesRepo(repoKey))
+	}
+	ti.Blur()
+
+	return SettingsModel{
+		store:           st,
+		repoKey:         repoKey,
+		refreshInterval: cfg.RefreshInterval,
+		inputs:          []textinput.Model{textinput.New(), ti},
+		activeField:     0,
+	}
+}
+
+func (m SettingsModel) Init() tea.Cmd {
+	return nil
+}
+
+func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		if msg.Type == tea.KeyEsc {
+			m.cancelled = true
+			return m, nil
+		}
+		if msg.Type == tea.KeyEnter {
+			return m.SaveAndReturn()
+		}
+
+		s := msg.String()
+		switch s {
+		case "esc":
+			m.cancelled = true
+			return m, nil
+		case "ctrl+s", "enter":
+			return m.SaveAndReturn()
+		case "space", " ":
+			if m.activeField == 0 {
+				m.refreshInterval = cycleRefreshInterval(m.refreshInterval, false)
+				return m, nil
+			}
+		case "right":
+			if m.activeField == 0 {
+				m.refreshInterval = cycleRefreshInterval(m.refreshInterval, false)
+				return m, nil
+			}
+		case "left":
+			if m.activeField == 0 {
+				m.refreshInterval = cycleRefreshInterval(m.refreshInterval, true)
+				return m, nil
+			}
+		case "tab", "shift+tab", "down", "j", "up", "k":
+			if m.activeField == 1 && (s == "j" || s == "k") {
+				var cmd tea.Cmd
+				m.inputs[1], cmd = m.inputs[1].Update(msg)
+				return m, cmd
+			}
+
+			if s == "tab" || s == "down" || s == "j" {
+				m.activeField++
+				if m.activeField > 1 {
+					m.activeField = 0
+				}
+			} else {
+				m.activeField--
+				if m.activeField < 0 {
+					m.activeField = 1
+				}
+			}
+
+			if m.activeField == 1 {
+				m.inputs[1].Focus()
+			} else {
+				m.inputs[1].Blur()
+			}
+			return m, nil
+		}
+	}
+
+	if m.activeField == 1 {
+		var cmd tea.Cmd
+		m.inputs[1], cmd = m.inputs[1].Update(msg)
+		return m, cmd
+	}
+
+	return m, nil
+}
+
+func cycleRefreshInterval(current string, reverse bool) string {
+	opts := store.RefreshOptions
+	idx := 0
+	for i, o := range opts {
+		if o == current {
+			idx = i
+			break
+		}
+	}
+	if reverse {
+		idx--
+		if idx < 0 {
+			idx = len(opts) - 1
+		}
+	} else {
+		idx++
+		if idx >= len(opts) {
+			idx = 0
+		}
+	}
+	return opts[idx]
+}
+
+func (m SettingsModel) SaveAndReturn() (SettingsModel, tea.Cmd) {
+	saved, _, cmd := m.Save()
+	if saved {
+		m.saved = true
+	}
+	return m, cmd
+}
+
+func (m SettingsModel) Save() (bool, bool, tea.Cmd) {
+	if m.store == nil {
+		return true, false, nil
+	}
+	cfg, err := m.store.LoadConfig()
+	if err != nil {
+		cfg = store.DefaultConfig()
+	}
+	cfg.RefreshInterval = m.refreshInterval
+	if err := m.store.SaveConfig(cfg); err != nil {
+		return false, false, nil
+	}
+	trimmedRepo := strings.TrimSpace(m.inputs[1].Value())
+	if err := m.store.SetIssuesRepo(m.repoKey, trimmedRepo); err != nil {
+		return false, false, nil
+	}
+	return true, false, nil
+}
+
+func (m SettingsModel) Cancelled() bool {
+	return m.cancelled
+}
+
+func (m SettingsModel) Saved() bool {
+	return m.saved
+}
+
+func (m SettingsModel) View() string {
+	boxW := 58
+	boxH := 10
+
+	lblStyle := lipgloss.NewStyle().Width(18)
+	activeLblStyle := lipgloss.NewStyle().Width(18).Foreground(lipgloss.Color("4")).Bold(true)
+
+	refreshLine := ""
+	if m.activeField == 0 {
+		refreshLine = activeLblStyle.Render("Refresh interval:") + " " + styleAccent.Render("[ < "+m.refreshInterval+" > ]")
+	} else {
+		refreshLine = lblStyle.Render("Refresh interval:") + "  < " + m.refreshInterval + " >"
+	}
+
+	issuesView := m.inputs[1].View()
+	issuesLine := ""
+	if m.activeField == 1 {
+		issuesLine = activeLblStyle.Render("Issues repo:") + " " + issuesView
+	} else {
+		issuesLine = lblStyle.Render("Issues repo:") + "  " + issuesView
+	}
+
+	body := "\n" + refreshLine + "\n\n" + issuesLine + "\n\n" + styleMuted.Render("tab/arrows navigate · space cycle · enter save · esc cancel")
+
+	pane := renderTitledPane("Settings", "enter save · esc cancel", body, boxW, boxH, true)
+	return lipgloss.Place(boxW+4, boxH+2, lipgloss.Center, lipgloss.Center, pane)
+}

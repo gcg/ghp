@@ -14,24 +14,34 @@ import (
 	"github.com/gcg/ghp/internal/store"
 )
 
+type modalState int
+
+const (
+	modalNone modalState = iota
+	modalSettings
+	modalAbout
+)
+
 type AppOptions struct {
-	CWD         string
-	Version     string
-	Store       *store.Store
-	Client      *gh.Client
-	OpenBrowser BrowserOpener
-	Now         func() time.Time
-	DarkBg      *bool
+	CWD            string
+	Version        string
+	Store          *store.Store
+	Client         *gh.Client
+	OpenBrowser    BrowserOpener
+	ReleaseFetcher LatestReleaseFetcher
+	Now            func() time.Time
+	DarkBg         *bool
 }
 
 type App struct {
-	cwd         string
-	version     string
-	store       *store.Store
-	client      *gh.Client
-	openBrowser BrowserOpener
-	nowFunc     func() time.Time
-	darkBg      bool
+	cwd            string
+	version        string
+	store          *store.Store
+	client         *gh.Client
+	openBrowser    BrowserOpener
+	releaseFetcher LatestReleaseFetcher
+	nowFunc        func() time.Time
+	darkBg         bool
 
 	snap        model.Snapshot
 	width       int
@@ -45,7 +55,12 @@ type App struct {
 	lastClick    time.Time
 	lastClickIdx int
 
-	repoKey string
+	repoKey      string
+	modal        modalState
+	settings     SettingsModel
+	aboutLatest  string
+	aboutLoading bool
+	aboutErr     string
 }
 
 type fetchedMsg model.Snapshot
@@ -66,6 +81,10 @@ func NewApp(opts AppOptions) *App {
 	if client == nil {
 		client = gh.NewClient(&gh.ExecRunner{})
 	}
+	fetcher := opts.ReleaseFetcher
+	if fetcher == nil {
+		fetcher = defaultLatestReleaseFetcher()
+	}
 
 	repoCtx := client.DetectRepo(context.Background(), opts.CWD)
 	repoKey := ""
@@ -83,8 +102,10 @@ func NewApp(opts AppOptions) *App {
 			snap, found, _ = opts.Store.LoadCache("default")
 		}
 	}
-	if !found || snap.RepoContext.Path == "" {
+	if !found {
 		snap.RepoContext = repoCtx
+	} else if snap.RepoContext.Path == "" {
+		snap.RepoContext.Path = repoCtx.Path
 	}
 
 	darkBg := true
@@ -93,15 +114,16 @@ func NewApp(opts AppOptions) *App {
 	}
 
 	return &App{
-		cwd:         opts.CWD,
-		version:     opts.Version,
-		store:       opts.Store,
-		client:      client,
-		openBrowser: opener,
-		nowFunc:     now,
-		darkBg:      darkBg,
-		snap:        snap,
-		repoKey:     repoKey,
+		cwd:            opts.CWD,
+		version:        opts.Version,
+		store:          opts.Store,
+		client:         client,
+		openBrowser:    opener,
+		releaseFetcher: fetcher,
+		nowFunc:        now,
+		darkBg:         darkBg,
+		snap:           snap,
+		repoKey:        repoKey,
 	}
 }
 
@@ -172,6 +194,13 @@ func (a *App) fetchSnapshotCmd() tea.Cmd {
 	}
 }
 
+func (a *App) fetchReleaseCmd() tea.Cmd {
+	return func() tea.Msg {
+		tag, err := a.releaseFetcher(context.Background())
+		return LatestReleaseMsg{Tag: tag, Err: err}
+	}
+}
+
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	now := a.nowFunc()
 
@@ -226,11 +255,59 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.ensureVisible()
 		return a, nil
 
+	case LatestReleaseMsg:
+		a.aboutLoading = false
+		if m.Err != nil {
+			a.aboutErr = m.Err.Error()
+		} else {
+			a.aboutLatest = m.Tag
+		}
+		return a, nil
+
 	case clearStatusMsg:
 		a.statusMsg = ""
 		return a, nil
 
 	case tea.KeyMsg:
+		if a.modal == modalSettings {
+			rKey := a.repoKey
+			if rKey == "" {
+				rKey = "default"
+			}
+			oldIssuesRepo := ""
+			if a.store != nil {
+				oldIssuesRepo = a.store.ResolveIssuesRepo(rKey)
+			}
+
+			newModel, cmd := a.settings.Update(m)
+			if sm, ok := newModel.(SettingsModel); ok {
+				a.settings = sm
+				if sm.Cancelled() {
+					a.modal = modalNone
+				} else if sm.Saved() {
+					a.modal = modalNone
+					newIssuesRepo := ""
+					if a.store != nil {
+						newIssuesRepo = a.store.ResolveIssuesRepo(rKey)
+					}
+					if newIssuesRepo != oldIssuesRepo {
+						a.refreshing = true
+						return a, tea.Batch(cmd, a.fetchSnapshotCmd())
+					}
+					return a, cmd
+				}
+			}
+			return a, cmd
+		}
+
+		if a.modal == modalAbout {
+			switch m.String() {
+			case "esc", "q", "a", "enter", " ":
+				a.modal = modalNone
+			}
+			return a, nil
+		}
+
 		items := SelectableItems(a.snap)
 		maxIdx := len(items) - 1
 		if maxIdx < 0 {
@@ -240,6 +317,19 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.String() {
 		case "q", "ctrl+c":
 			return a, tea.Quit
+
+		case "s", ",":
+			a.settings = NewSettingsModel(a.store, a.repoKey)
+			a.modal = modalSettings
+			return a, nil
+
+		case "a":
+			a.modal = modalAbout
+			if !a.aboutLoading && a.aboutLatest == "" && a.aboutErr == "" {
+				a.aboutLoading = true
+				return a, a.fetchReleaseCmd()
+			}
+			return a, nil
 
 		case "j", "down":
 			if a.selectedIdx < maxIdx {
@@ -288,6 +378,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case tea.MouseMsg:
+		if a.modal != modalNone {
+			return a, nil
+		}
 		if m.Action == tea.MouseActionPress {
 			if m.Button == tea.MouseButtonWheelUp {
 				if a.scrollY > 0 {
@@ -407,7 +500,16 @@ func (a *App) View() string {
 		footer += strings.Repeat(" ", pad)
 	}
 
-	return boxedPane + "\n" + footer
+	baseView := boxedPane + "\n" + footer
+
+	if a.modal == modalSettings {
+		return a.settings.View()
+	}
+	if a.modal == modalAbout {
+		return renderAboutPopup(a.version, a.aboutLatest, a.aboutLoading, a.aboutErr, a.width, paneH)
+	}
+
+	return baseView
 }
 
 func Run(ctx context.Context, opts AppOptions) error {
