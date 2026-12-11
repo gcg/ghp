@@ -53,7 +53,7 @@ func TestCompletionZsh(t *testing.T) {
 
 func TestFormatJSON(t *testing.T) {
 	snap := model.Snapshot{
-		RepoContext: model.RepoContext{Owner: "test", Name: "repo", IsGitRepo: true},
+		RepoContext:   model.RepoContext{Owner: "test", Name: "repo", IsGitRepo: true},
 		LastRefreshed: time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
 	}
 	data, err := FormatJSON(snap)
@@ -71,10 +71,8 @@ func TestFormatJSON(t *testing.T) {
 
 func TestFormatPlain(t *testing.T) {
 	snap := model.Snapshot{
-		RepoContext: model.RepoContext{Owner: "owner", Name: "repo", IsGitRepo: true, Branch: "main"},
-		RecentPRs: []model.PullRequest{
-			{Number: 1, Title: "Fix bug", State: "OPEN", Author: "alice", UpdatedAt: time.Now()},
-		},
+		RepoContext:   model.RepoContext{Owner: "owner", Name: "repo", IsGitRepo: true, Branch: "main"},
+		RecentPRs:     []model.PullRequest{{Number: 1, Title: "Fix bug", State: "OPEN", Author: "alice", UpdatedAt: time.Now()}},
 		LastRefreshed: time.Now(),
 	}
 	now := time.Now()
@@ -122,7 +120,7 @@ func TestNonTTYPlain(t *testing.T) {
 
 	st := store.New(filepath.Join(tmpDir, "config"), filepath.Join(tmpDir, "cache"))
 	snap := model.Snapshot{
-		RepoContext: model.RepoContext{Owner: "foo", Name: "bar", IsGitRepo: true, Path: tmpDir},
+		RepoContext:   model.RepoContext{Owner: "foo", Name: "bar", IsGitRepo: true, Path: tmpDir},
 		LastRefreshed: time.Now(),
 	}
 	_ = st.SaveCache("default", snap)
@@ -134,11 +132,69 @@ func TestNonTTYPlain(t *testing.T) {
 		Client:  gh.NewClient(dummyRunner{}),
 	}
 
-	code := Run([]string{"--json", "--no-refresh", "-C", tmpDir}, &stdout, &stderr, opts)
+	code := Run([]string{"--no-refresh", "-C", tmpDir}, &stdout, &stderr, opts)
 	if code != 0 {
 		t.Errorf("expected exit code 0, got %d, stderr: %s", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "foo") {
-		t.Errorf("expected json output with 'foo', got %q", stdout.String())
+	if !strings.Contains(stdout.String(), "ghp:") {
+		t.Errorf("expected plain text output starting with ghp:, got %q", stdout.String())
+	}
+}
+
+func TestTTYPlainBypassesTUI(t *testing.T) {
+	tmpDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	tuiCalled := false
+
+	st := store.New(filepath.Join(tmpDir, "config"), filepath.Join(tmpDir, "cache"))
+	snap := model.Snapshot{
+		RepoContext:   model.RepoContext{Owner: "foo", Name: "bar", IsGitRepo: true, Path: tmpDir},
+		LastRefreshed: time.Now(),
+	}
+	_ = st.SaveCache("default", snap)
+
+	opts := Options{
+		Version: "v1.0.0",
+		IsTTY:   func() bool { return true },
+		Store:   st,
+		Client:  gh.NewClient(dummyRunner{}),
+		RunTUI: func(ctx context.Context, cwd string) error {
+			tuiCalled = true
+			return nil
+		},
+	}
+
+	code := Run([]string{"--plain", "--no-refresh", "-C", tmpDir}, &stdout, &stderr, opts)
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d", code)
+	}
+	if tuiCalled {
+		t.Errorf("expected --plain to bypass RunTUI even when TTY is true")
+	}
+	if !strings.Contains(stdout.String(), "ghp:") {
+		t.Errorf("expected plain text output, got %q", stdout.String())
+	}
+}
+
+func TestDirForwarding(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	var forwardedCwd string
+
+	opts := Options{
+		Version: "v1.0.0",
+		IsTTY:   func() bool { return true },
+		RunTUI: func(ctx context.Context, cwd string) error {
+			forwardedCwd = cwd
+			return nil
+		},
+	}
+
+	targetDir := "/some/custom/dir"
+	code := Run([]string{"-C", targetDir}, &stdout, &stderr, opts)
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d", code)
+	}
+	if forwardedCwd != targetDir {
+		t.Errorf("expected -C directory %q to be forwarded to RunTUI, got %q", targetDir, forwardedCwd)
 	}
 }

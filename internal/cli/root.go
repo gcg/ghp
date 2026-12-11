@@ -25,17 +25,24 @@ type Options struct {
 
 func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 	var (
-		dir         string
-		jsonFlag    bool
-		plainFlag   bool
-		noRefresh   bool
-		versionFlag bool
+		dir       string
+		jsonFlag  bool
+		plainFlag bool
+		noRefresh bool
 	)
 
+	version := opts.Version
+	if version == "" {
+		version = "dev"
+	}
+
 	rootCmd := &cobra.Command{
-		Use:   "ghp",
-		Short: "GitHub Pulse / Pane dashboard",
-		Long:  `ghp is a CWD-aware GitHub dashboard CLI/TUI built with Charm.`,
+		Use:           "ghp",
+		Short:         "GitHub Pulse / Pane dashboard",
+		Long:          `ghp is a CWD-aware GitHub dashboard CLI/TUI built with Charm.`,
+		Version:       version,
+		SilenceErrors: true,
+		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, cmdArgs []string) error {
 			ctx := cmd.Context()
 
@@ -48,13 +55,6 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 			}
 
 			st := opts.Store
-			if st == nil {
-				var err error
-				st, err = store.Default()
-				if err != nil {
-					st = store.New("", "")
-				}
-			}
 
 			client := opts.Client
 			if client == nil {
@@ -134,12 +134,8 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 	rootCmd.Flags().BoolVar(&jsonFlag, "json", false, "Output JSON snapshot")
 	rootCmd.Flags().BoolVar(&plainFlag, "plain", false, "Output plain text snapshot")
 	rootCmd.Flags().BoolVar(&noRefresh, "no-refresh", false, "Use cached snapshot if available without calling gh")
-	rootCmd.Flags().BoolVar(&versionFlag, "version", false, "Print version and exit")
 
-	if opts.Version != "" {
-		rootCmd.Version = opts.Version
-		rootCmd.SetVersionTemplate("ghp {{.Version}}\n")
-	}
+	rootCmd.SetVersionTemplate("ghp {{.Version}}\n")
 
 	rootCmd.SetArgs(args)
 	rootCmd.SetOut(stdout)
@@ -148,10 +144,6 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 	if err := rootCmd.Execute(); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
-	}
-
-	if versionFlag && opts.Version != "" {
-		return 0
 	}
 
 	return 0

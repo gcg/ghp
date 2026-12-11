@@ -13,10 +13,7 @@ import (
 var version = "dev"
 
 func main() {
-	st, err := store.Default()
-	if err != nil {
-		st = store.New("", "")
-	}
+	st, _ := store.Default() // left nil if error
 
 	opts := cli.Options{
 		Version: version,
