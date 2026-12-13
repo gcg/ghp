@@ -185,3 +185,42 @@ func TestCorruptFilesFallback(t *testing.T) {
 		t.Errorf("expected found=false on corrupt cache fallback")
 	}
 }
+
+func TestNotificationsCacheRoundTripAndCorrupt(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := New(tmpDir, tmpDir)
+
+	// Missing cache returns found=false, nil error
+	_, found, err := st.LoadNotificationsCache()
+	if err != nil || found {
+		t.Fatalf("expected missing cache (false, nil), got (%v, %v)", found, err)
+	}
+
+	now := time.Now().Truncate(time.Second)
+	snap := model.NotificationsSnapshot{
+		Notifications: []model.Notification{
+			{ID: "101", Title: "Review PR #51", Type: "PullRequest", Reason: "review_requested", Repository: "gcg/ghp", URL: "https://github.com/gcg/ghp/pull/51", Unread: true, UpdatedAt: now},
+		},
+		LastRefreshed: now,
+	}
+	if err := st.SaveNotificationsCache(snap); err != nil {
+		t.Fatalf("SaveNotificationsCache failed: %v", err)
+	}
+
+	loaded, found, err := st.LoadNotificationsCache()
+	if err != nil || !found {
+		t.Fatalf("LoadNotificationsCache failed: found=%v err=%v", found, err)
+	}
+	if len(loaded.Notifications) != 1 || loaded.Notifications[0].ID != "101" {
+		t.Errorf("loaded notifications mismatch: %+v", loaded.Notifications)
+	}
+
+	// Corrupt JSON falls back cleanly
+	if err := os.WriteFile(st.notificationsCachePath(), []byte("{broken"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, found, err = st.LoadNotificationsCache()
+	if err != nil || found {
+		t.Errorf("expected corrupt fallback (false, nil), got (%v, %v)", found, err)
+	}
+}
