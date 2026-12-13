@@ -37,7 +37,7 @@ docs/                    # TUI screenshots
   - Display a live relative freshness indicator (e.g., `last refreshed 2s ago`) alongside configurable auto-refresh and manual refresh.
   - Responsive layout must work cleanly in narrow tmux panes (`width < 110` cols) and expand cleanly at `width >= 110` cols.
   - Adapt TUI colors (and any Markdown rendering) to the terminal's dark or light background.
-  - Every time the UI is updated, the agent responsible for the change must also update `README.md` and update the screenshots in `docs/screenshots/` if required.
+  - **Screenshots & README (mandatory on every UI/design update):** Every time the UI or design is updated (layout, tabs, chrome, colors, modals, footer, or new views), the agent responsible for the change MUST regenerate the affected screenshots in `docs/screenshots/` (and add new ones for new views/tabs) and update `README.md` to match before considering the task complete.
   - No OS desktop notifications or background daemons.
 
 ## Verification Commands
