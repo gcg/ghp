@@ -1,6 +1,6 @@
 # GitHub Pulse (`ghp`)
 
-**GitHub Pulse** (`ghp`) is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests (open, draft, merged, closed, with review & CI check badges), pull requests waiting for your review across all repositories, and your assigned issues via the `gh` CLI with local caching and a persistent config file.
+**GitHub Pulse** (`ghp`) is a CWD-aware GitHub dashboard CLI and TUI built with Charm (`charm.land`), designed to sit always-visible in a terminal pane alongside your editor. It surfaces CWD recent pull requests (open, draft, merged, closed, with review & CI check badges), pull requests waiting for your review across all repositories, your assigned issues, and a GitHub Notifications Inbox tab with Inbox Zero triage via the `gh` CLI with local caching and a persistent config file.
 
 ### Dark Mode
 
@@ -24,7 +24,7 @@
 
 ## Requirements
 
-- **GitHub CLI (`gh`):** Must be installed and authenticated (`gh auth login`).
+- **GitHub CLI (`gh`):** Must be installed and authenticated (`gh auth login`). For the Notifications Inbox tab, ensure the `notifications` scope is enabled (`gh auth refresh -s notifications`).
 - **Terminal:** UTF-8 compatible TTY with minimum dimensions of **40 columns by 10 rows** (recommended `>= 110` columns for expanded layout).
 
 ---
@@ -104,12 +104,15 @@ You can edit settings directly inside the TUI via the in-app settings screen (`s
 
 | Key | Action |
 | :--- | :--- |
+| `Tab` / `1` / `2` | Switch between **Dashboard** and **Inbox** tabs (or click tab in top border) |
 | `j` / `Down` | Move selection down |
 | `k` / `Up` | Move selection up |
 | `g` / `Home` | Jump to top |
 | `G` / `End` | Jump to bottom |
 | `PgUp` / `PgDn` | Page up / Page down |
-| `o` / `Enter` | Open selected PR or issue in browser |
+| `o` / `Enter` | Open selected item in browser (on **Inbox**, also auto-marks thread **Done**) |
+| `d` | Mark selected notification **Done** (**Inbox** tab) |
+| `m` | Mark selected notification **Read** (**Inbox** tab) |
 | `r` | Manual refresh |
 | `s` / `,` | Open in-app settings screen |
 | `a` | Open About modal |

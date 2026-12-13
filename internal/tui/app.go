@@ -45,17 +45,22 @@ type App struct {
 	darkBg         bool
 	noRefresh      bool
 
-	snap        model.Snapshot
-	width       int
-	height      int
-	selectedIdx int
-	scrollY     int
+	snap             model.Snapshot
+	inboxSnap        model.NotificationsSnapshot
+	activeTab        tabState
+	width            int
+	height           int
+	selectedIdx      int
+	scrollY          int
+	inboxSelectedIdx int
+	inboxScrollY     int
 
-	refreshing   bool
-	statusMsg    string
-	statusTimer  time.Time
-	lastClick    time.Time
-	lastClickIdx int
+	refreshing      bool
+	inboxRefreshing bool
+	statusMsg       string
+	statusTimer     time.Time
+	lastClick       time.Time
+	lastClickIdx    int
 
 	repoKey      string
 	modal        modalState
@@ -67,6 +72,13 @@ type App struct {
 }
 
 type fetchedMsg model.Snapshot
+type notificationsFetchedMsg model.NotificationsSnapshot
+type notificationActionResultMsg struct {
+	action  string
+	item    model.Notification
+	origIdx int
+	err     error
+}
 type clockTickMsg time.Time
 type autoRefreshMsg struct {
 	gen int
@@ -105,6 +117,7 @@ func NewApp(opts AppOptions) *App {
 	}
 
 	var snap model.Snapshot
+	var inboxSnap model.NotificationsSnapshot
 	var found bool
 	if opts.Store != nil {
 		if repoKey != "" {
@@ -112,6 +125,9 @@ func NewApp(opts AppOptions) *App {
 		}
 		if !found {
 			snap, found, _ = opts.Store.LoadCache("default")
+		}
+		if cachedInbox, ok, _ := opts.Store.LoadNotificationsCache(); ok {
+			inboxSnap = cachedInbox
 		}
 	}
 	if !found {
@@ -138,6 +154,7 @@ func NewApp(opts AppOptions) *App {
 		darkBg:         darkBg,
 		noRefresh:      opts.NoRefresh,
 		snap:           snap,
+		inboxSnap:      inboxSnap,
 		repoKey:        repoKey,
 	}
 }
@@ -181,7 +198,8 @@ func (a *App) Init() tea.Cmd {
 		}),
 	}
 	if !a.noRefresh {
-		cmds = append(cmds, a.fetchSnapshotCmd())
+		a.inboxRefreshing = true
+		cmds = append(cmds, a.fetchSnapshotCmd(), a.fetchNotificationsCmd())
 		if a.store != nil {
 			cfg, err := a.store.LoadConfig()
 			if err == nil {
@@ -217,6 +235,74 @@ func (a *App) fetchSnapshotCmd() tea.Cmd {
 	}
 }
 
+func (a *App) fetchNotificationsCmd() tea.Cmd {
+	return func() tea.Msg {
+		notifs, err := a.client.FetchNotifications(context.Background(), a.cwd)
+		next := model.NotificationsSnapshot{
+			Notifications: notifs,
+			LastRefreshed: a.nowFunc(),
+		}
+		if err != nil {
+			next.Err = err.Error()
+		}
+		if a.store != nil {
+			toSave := next
+			if cached, found, cacheErr := a.store.LoadNotificationsCache(); cacheErr == nil && found {
+				toSave = model.MergeNotificationsSnapshot(cached, next)
+			}
+			_ = a.store.SaveNotificationsCache(toSave)
+		}
+		return notificationsFetchedMsg(next)
+	}
+}
+
+func (a *App) triageSelectedNotification(action string, openInBrowser bool) tea.Cmd {
+	if len(a.inboxSnap.Notifications) == 0 || a.inboxSelectedIdx < 0 || a.inboxSelectedIdx >= len(a.inboxSnap.Notifications) {
+		return nil
+	}
+	target := a.inboxSnap.Notifications[a.inboxSelectedIdx]
+	if openInBrowser && target.URL != "" {
+		if err := a.openBrowser(target.URL); err != nil {
+			a.statusMsg = "Failed to open browser: " + err.Error()
+			a.statusTimer = a.nowFunc()
+			return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return clearStatusMsg{} })
+		}
+	}
+
+	updated, removed, origIdx := removeNotificationByID(a.inboxSnap.Notifications, target.ID)
+	if removed == nil {
+		return nil
+	}
+	a.inboxSnap.Notifications = updated
+	if a.inboxSelectedIdx >= len(a.inboxSnap.Notifications) {
+		a.inboxSelectedIdx = len(a.inboxSnap.Notifications) - 1
+	}
+	if a.inboxSelectedIdx < 0 {
+		a.inboxSelectedIdx = 0
+	}
+	a.ensureVisible()
+
+	if a.store != nil {
+		_ = a.store.SaveNotificationsCache(a.inboxSnap)
+	}
+
+	item := *removed
+	return func() tea.Msg {
+		var err error
+		if action == "read" {
+			err = a.client.MarkNotificationRead(context.Background(), a.cwd, item.ID)
+		} else {
+			err = a.client.MarkNotificationDone(context.Background(), a.cwd, item.ID)
+		}
+		return notificationActionResultMsg{
+			action:  action,
+			item:    item,
+			origIdx: origIdx,
+			err:     err,
+		}
+	}
+}
+
 func (a *App) fetchReleaseCmd() tea.Cmd {
 	return func() tea.Msg {
 		tag, err := a.releaseFetcher(context.Background())
@@ -246,7 +332,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		var cmds []tea.Cmd
-		cmds = append(cmds, a.fetchSnapshotCmd())
+		cmds = append(cmds, a.fetchSnapshotCmd(), a.fetchNotificationsCmd())
 		if a.store != nil {
 			cfg, err := a.store.LoadConfig()
 			if err == nil {
@@ -257,6 +343,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		a.refreshing = true
+		a.inboxRefreshing = true
 		return a, tea.Batch(cmds...)
 
 	case fetchedMsg:
@@ -273,7 +360,39 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.selectedIdx < 0 {
 			a.selectedIdx = 0
 		}
-		a.ensureVisible()
+		if a.activeTab == tabDashboard {
+			a.ensureVisible()
+		}
+		return a, nil
+
+	case notificationsFetchedMsg:
+		a.inboxRefreshing = false
+		a.inboxSnap = model.MergeNotificationsSnapshot(a.inboxSnap, model.NotificationsSnapshot(m))
+		maxIdx := len(a.inboxSnap.Notifications) - 1
+		if maxIdx < 0 {
+			maxIdx = 0
+		}
+		if a.inboxSelectedIdx > maxIdx {
+			a.inboxSelectedIdx = maxIdx
+		}
+		if a.inboxSelectedIdx < 0 {
+			a.inboxSelectedIdx = 0
+		}
+		if a.activeTab == tabInbox {
+			a.ensureVisible()
+		}
+		return a, nil
+
+	case notificationActionResultMsg:
+		if m.err != nil {
+			a.inboxSnap.Notifications = insertNotificationAt(a.inboxSnap.Notifications, m.item, m.origIdx)
+			if a.store != nil {
+				_ = a.store.SaveNotificationsCache(a.inboxSnap)
+			}
+			a.statusMsg = fmt.Sprintf("Failed to mark %s: %s", m.action, m.err.Error())
+			a.statusTimer = now
+			return a, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return clearStatusMsg{} })
+		}
 		return a, nil
 
 	case LatestReleaseMsg:
@@ -363,8 +482,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 
-		items := SelectableItems(a.snap)
-		maxIdx := len(items) - 1
+		itemCount := len(SelectableItems(a.snap))
+		if a.activeTab == tabInbox {
+			itemCount = len(a.inboxSnap.Notifications)
+		}
+		maxIdx := itemCount - 1
 		if maxIdx < 0 {
 			maxIdx = 0
 		}
@@ -372,6 +494,25 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.String() {
 		case "q", "ctrl+c":
 			return a, tea.Quit
+
+		case "tab":
+			if a.activeTab == tabDashboard {
+				a.activeTab = tabInbox
+			} else {
+				a.activeTab = tabDashboard
+			}
+			a.clampScroll()
+			return a, nil
+
+		case "1":
+			a.activeTab = tabDashboard
+			a.clampScroll()
+			return a, nil
+
+		case "2":
+			a.activeTab = tabInbox
+			a.clampScroll()
+			return a, nil
 
 		case "s", ",":
 			a.settings = NewSettingsModel(a.store, a.repoKey)
@@ -388,39 +529,54 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 
 		case "j", "down":
-			if a.selectedIdx < maxIdx {
-				a.selectedIdx++
+			if a.currentSelectedIdx() < maxIdx {
+				a.setCurrentSelectedIdx(a.currentSelectedIdx() + 1)
 				a.ensureVisible()
 			}
 		case "k", "up":
-			if a.selectedIdx > 0 {
-				a.selectedIdx--
+			if a.currentSelectedIdx() > 0 {
+				a.setCurrentSelectedIdx(a.currentSelectedIdx() - 1)
 				a.ensureVisible()
 			}
 		case "g", "home":
-			a.selectedIdx = 0
-			a.scrollY = 0
+			a.setCurrentSelectedIdx(0)
+			a.setCurrentScrollY(0)
 		case "G", "end":
-			if len(items) > 0 {
-				a.selectedIdx = len(items) - 1
+			if itemCount > 0 {
+				a.setCurrentSelectedIdx(itemCount - 1)
 				a.ensureVisible()
 			}
 		case "pgdown":
-			a.selectedIdx += 10
-			if a.selectedIdx > maxIdx {
-				a.selectedIdx = maxIdx
+			next := a.currentSelectedIdx() + 10
+			if next > maxIdx {
+				next = maxIdx
 			}
+			a.setCurrentSelectedIdx(next)
 			a.ensureVisible()
 		case "pgup":
-			a.selectedIdx -= 10
-			if a.selectedIdx < 0 {
-				a.selectedIdx = 0
+			next := a.currentSelectedIdx() - 10
+			if next < 0 {
+				next = 0
 			}
+			a.setCurrentSelectedIdx(next)
 			a.ensureVisible()
 		case "r":
 			a.refreshing = true
-			return a, a.fetchSnapshotCmd()
+			a.inboxRefreshing = true
+			return a, tea.Batch(a.fetchSnapshotCmd(), a.fetchNotificationsCmd())
+		case "d":
+			if a.activeTab == tabInbox {
+				return a, a.triageSelectedNotification("done", false)
+			}
+		case "m":
+			if a.activeTab == tabInbox {
+				return a, a.triageSelectedNotification("read", false)
+			}
 		case "o", "enter":
+			if a.activeTab == tabInbox {
+				return a, a.triageSelectedNotification("done", true)
+			}
+			items := SelectableItems(a.snap)
 			if len(items) > 0 && a.selectedIdx < len(items) {
 				url := items[a.selectedIdx].URL
 				if url != "" {
@@ -439,27 +595,37 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.Action == tea.MouseActionPress {
 			if m.Button == tea.MouseButtonWheelUp {
-				if a.scrollY > 0 {
-					a.scrollY--
+				if a.currentScrollY() > 0 {
+					a.setCurrentScrollY(a.currentScrollY() - 1)
 				}
 				a.clampScroll()
 				return a, nil
 			} else if m.Button == tea.MouseButtonWheelDown {
-				a.scrollY++
+				a.setCurrentScrollY(a.currentScrollY() + 1)
 				a.clampScroll()
 				return a, nil
 			} else if m.Button == tea.MouseButtonLeft {
+				if m.Y == 0 {
+					if targetTab, ok := tabClickTarget(m.X, len(a.inboxSnap.Notifications), a.inboxRefreshing); ok {
+						a.activeTab = targetTab
+						a.clampScroll()
+						return a, nil
+					}
+				}
 				paneH := a.paneHeight()
 				if m.Y >= 1 && m.Y <= paneH-2 {
-					clickedLine := (m.Y - 1) + a.scrollY
-					_, itemLineMap := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+					clickedLine := (m.Y - 1) + a.currentScrollY()
+					_, itemLineMap := a.renderActiveBody()
 					for idx, lNum := range itemLineMap {
 						if lNum == clickedLine {
 							if idx == a.lastClickIdx && now.Sub(a.lastClick) < 400*time.Millisecond {
+								a.setCurrentSelectedIdx(idx)
+								if a.activeTab == tabInbox {
+									return a, a.triageSelectedNotification("done", true)
+								}
 								items := SelectableItems(a.snap)
 								if idx < len(items) {
 									url := items[idx].URL
-									a.selectedIdx = idx
 									if url != "" {
 										if err := a.openBrowser(url); err != nil {
 											a.statusMsg = "Failed to open browser: " + err.Error()
@@ -468,7 +634,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 									}
 								}
 							} else {
-								a.selectedIdx = idx
+								a.setCurrentSelectedIdx(idx)
 								a.lastClick = now
 								a.lastClickIdx = idx
 								a.ensureVisible()
@@ -484,32 +650,72 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+func (a *App) currentSelectedIdx() int {
+	if a.activeTab == tabInbox {
+		return a.inboxSelectedIdx
+	}
+	return a.selectedIdx
+}
+
+func (a *App) setCurrentSelectedIdx(idx int) {
+	if a.activeTab == tabInbox {
+		a.inboxSelectedIdx = idx
+		return
+	}
+	a.selectedIdx = idx
+}
+
+func (a *App) currentScrollY() int {
+	if a.activeTab == tabInbox {
+		return a.inboxScrollY
+	}
+	return a.scrollY
+}
+
+func (a *App) setCurrentScrollY(y int) {
+	if a.activeTab == tabInbox {
+		a.inboxScrollY = y
+		return
+	}
+	a.scrollY = y
+}
+
+func (a *App) renderActiveBody() ([]string, []int) {
+	if a.activeTab == tabInbox {
+		return renderInboxBody(a.inboxSnap, a.inboxSelectedIdx, a.bodyWidth(), a.inboxRefreshing, a.nowFunc())
+	}
+	return renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+}
+
 func (a *App) ensureVisible() {
-	_, itemLineMap := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
-	if a.selectedIdx < len(itemLineMap) {
-		lineNum := itemLineMap[a.selectedIdx]
+	_, itemLineMap := a.renderActiveBody()
+	selIdx := a.currentSelectedIdx()
+	if selIdx < len(itemLineMap) {
+		lineNum := itemLineMap[selIdx]
 		bodyH := a.bodyHeight()
-		if lineNum < a.scrollY {
-			a.scrollY = lineNum
-		} else if lineNum >= a.scrollY+bodyH {
-			a.scrollY = lineNum - bodyH + 1
+		scrollY := a.currentScrollY()
+		if lineNum < scrollY {
+			a.setCurrentScrollY(lineNum)
+		} else if lineNum >= scrollY+bodyH {
+			a.setCurrentScrollY(lineNum - bodyH + 1)
 		}
 	}
 	a.clampScroll()
 }
 
 func (a *App) clampScroll() {
-	lines, _ := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+	lines, _ := a.renderActiveBody()
 	bodyH := a.bodyHeight()
 	maxScroll := len(lines) - bodyH
 	if maxScroll < 0 {
 		maxScroll = 0
 	}
-	if a.scrollY > maxScroll {
-		a.scrollY = maxScroll
+	scrollY := a.currentScrollY()
+	if scrollY > maxScroll {
+		a.setCurrentScrollY(maxScroll)
 	}
-	if a.scrollY < 0 {
-		a.scrollY = 0
+	if a.currentScrollY() < 0 {
+		a.setCurrentScrollY(0)
 	}
 }
 
@@ -519,16 +725,17 @@ func (a *App) View() string {
 	}
 
 	paneH := a.paneHeight()
-	lines, _ := renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+	lines, _ := a.renderActiveBody()
 	bodyH := a.bodyHeight()
+	scrollY := a.currentScrollY()
 
-	endY := a.scrollY + bodyH
+	endY := scrollY + bodyH
 	if endY > len(lines) {
 		endY = len(lines)
 	}
 
 	var visibleLines []string
-	for i := a.scrollY; i < endY; i++ {
+	for i := scrollY; i < endY; i++ {
 		visibleLines = append(visibleLines, lines[i])
 	}
 	for len(visibleLines) < bodyH {
@@ -538,15 +745,24 @@ func (a *App) View() string {
 	bodyContent := strings.Join(visibleLines, "\n")
 
 	metaStr := ""
-	if a.refreshing {
-		metaStr = styleWarn.Render("refreshing…")
-	} else if !a.snap.LastRefreshed.IsZero() {
-		metaStr = styleMuted.Render("synced " + model.FormatRelativeTime(a.snap.LastRefreshed, a.nowFunc()))
+	if a.activeTab == tabInbox {
+		if a.inboxRefreshing {
+			metaStr = styleWarn.Render("refreshing…")
+		} else if !a.inboxSnap.LastRefreshed.IsZero() {
+			metaStr = styleMuted.Render("synced " + model.FormatRelativeTime(a.inboxSnap.LastRefreshed, a.nowFunc()))
+		}
+	} else {
+		if a.refreshing {
+			metaStr = styleWarn.Render("refreshing…")
+		} else if !a.snap.LastRefreshed.IsZero() {
+			metaStr = styleMuted.Render("synced " + model.FormatRelativeTime(a.snap.LastRefreshed, a.nowFunc()))
+		}
 	}
 
-	boxedPane := renderTitledPane(styleAccent.Render("GitHub Pulse"), metaStr, bodyContent, a.width, paneH, true)
+	leftTitle := renderTopTabTitle(a.activeTab, len(a.inboxSnap.Notifications), a.inboxRefreshing)
+	boxedPane := renderTitledPane(leftTitle, metaStr, bodyContent, a.width, paneH, true)
 
-	footer := renderFooterBar(a.statusMsg, a.width)
+	footer := renderFooterBar(a.statusMsg, a.activeTab, a.width)
 
 	baseView := boxedPane + "\n" + footer
 

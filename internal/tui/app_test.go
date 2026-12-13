@@ -364,7 +364,15 @@ func TestAppNoRefreshSkipsAutoFetchAndTick(t *testing.T) {
 	if refCmd == nil || !app.refreshing {
 		t.Fatal("expected manual 'r' refresh to still work when NoRefresh=true")
 	}
-	_ = refCmd()
+	if msg := refCmd(); msg != nil {
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub != nil {
+					_ = sub()
+				}
+			}
+		}
+	}
 	if runner.ghCalls.Load() == 0 {
 		t.Fatal("expected manual 'r' refresh to invoke gh")
 	}
