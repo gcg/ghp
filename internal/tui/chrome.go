@@ -125,7 +125,7 @@ func renderTopBorder(leftTitle, rightMeta string, width int, bs lipgloss.Style) 
 	return b.String()
 }
 
-func renderFooterBar(statusMsg string, width int) string {
+func renderFooterBar(statusMsg string, activeTab tabState, width int) string {
 	var footer string
 	if statusMsg != "" {
 		footer = "  " + styleDanger.Render(statusMsg)
@@ -133,14 +133,27 @@ func renderFooterBar(statusMsg string, width int) string {
 		key := func(k, label string) string {
 			return styleFooterKey.Render(k) + " " + styleFooter.Render(label)
 		}
-		footer = "  " + strings.Join([]string{
-			key("j/k", "move"),
-			key("o", "open"),
-			key("r", "refresh"),
-			key("s", "settings"),
-			key("a", "about"),
-			key("q", "quit"),
-		}, "  ")
+		if activeTab == tabInbox {
+			footer = "  " + strings.Join([]string{
+				key("tab", "dashboard"),
+				key("j/k", "move"),
+				key("o", "open+done"),
+				key("d", "done"),
+				key("m", "read"),
+				key("r", "refresh"),
+				key("q", "quit"),
+			}, "  ")
+		} else {
+			footer = "  " + strings.Join([]string{
+				key("tab", "inbox"),
+				key("j/k", "move"),
+				key("o", "open"),
+				key("r", "refresh"),
+				key("s", "settings"),
+				key("a", "about"),
+				key("q", "quit"),
+			}, "  ")
+		}
 	}
 	w := lipgloss.Width(footer)
 	if w > width {
