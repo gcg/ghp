@@ -12,6 +12,10 @@
 
 > GitHub Pulse uses your terminal or tmux ANSI 0–15 palette and contrast-adjusted GitHub label colors, so it adapts automatically to dark and light themes.
 
+### Notifications Inbox
+
+![GitHub Pulse TUI — Notifications Inbox](docs/screenshots/tui-inbox-dark.png)
+
 ### Settings Modal
 
 ![GitHub Pulse TUI — Settings Modal](docs/screenshots/tui-settings-dark.png)
