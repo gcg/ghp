@@ -6,10 +6,10 @@ import "time"
 type Notification struct {
 	ID           string    `json:"id"`
 	Title        string    `json:"title"`
-	Type         string    `json:"type"`                   // PullRequest, Issue, Discussion, Release, Commit, CheckSuite, etc.
-	Reason       string    `json:"reason"`                 // review_requested, mention, assign, comment, ci_activity, subscribed, etc.
-	Repository   string    `json:"repository"`             // owner/repo
-	URL          string    `json:"url"`                    // Browser HTML URL
+	Type         string    `json:"type"`       // PullRequest, Issue, Discussion, Release, Commit, CheckSuite, etc.
+	Reason       string    `json:"reason"`     // review_requested, mention, assign, comment, ci_activity, subscribed, etc.
+	Repository   string    `json:"repository"` // owner/repo
+	URL          string    `json:"url"`        // Browser HTML URL
 	Unread       bool      `json:"unread"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 	SubjectState string    `json:"subjectState,omitempty"` // OPEN, CLOSED, MERGED
