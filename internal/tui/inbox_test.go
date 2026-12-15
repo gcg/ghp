@@ -232,3 +232,96 @@ func TestInboxNarrowAndScopeErrorRendering(t *testing.T) {
 		t.Fatalf("expected scope refresh hint, got:\n%s", joined)
 	}
 }
+
+func TestNotificationTypeAndStateMeta(t *testing.T) {
+	tests := []struct {
+		name      string
+		notif     model.Notification
+		wantType  string
+		wantState string
+		wantMuted bool
+	}{
+		{
+			name:      "open PR",
+			notif:     model.Notification{Type: "PullRequest", SubjectState: "OPEN"},
+			wantType:  "⇄",
+			wantState: "●",
+			wantMuted: false,
+		},
+		{
+			name:      "draft PR",
+			notif:     model.Notification{Type: "PullRequest", SubjectState: "OPEN", IsDraft: true},
+			wantType:  "⇄",
+			wantState: "◌",
+			wantMuted: true,
+		},
+		{
+			name:      "merged PR",
+			notif:     model.Notification{Type: "PullRequest", SubjectState: "MERGED"},
+			wantType:  "⇄",
+			wantState: "✓",
+			wantMuted: true,
+		},
+		{
+			name:      "closed PR",
+			notif:     model.Notification{Type: "PullRequest", SubjectState: "CLOSED"},
+			wantType:  "⇄",
+			wantState: "×",
+			wantMuted: true,
+		},
+		{
+			name:      "open issue",
+			notif:     model.Notification{Type: "Issue", SubjectState: "OPEN"},
+			wantType:  "◎",
+			wantState: "●",
+			wantMuted: false,
+		},
+		{
+			name:      "closed completed issue",
+			notif:     model.Notification{Type: "Issue", SubjectState: "CLOSED", StateReason: "COMPLETED"},
+			wantType:  "◎",
+			wantState: "✓",
+			wantMuted: true,
+		},
+		{
+			name:      "closed not planned issue",
+			notif:     model.Notification{Type: "Issue", SubjectState: "CLOSED", StateReason: "NOT_PLANNED"},
+			wantType:  "◎",
+			wantState: "⊘",
+			wantMuted: true,
+		},
+		{
+			name:      "unresolved PR fallback",
+			notif:     model.Notification{Type: "PullRequest"},
+			wantType:  "⇄",
+			wantState: " ",
+			wantMuted: false,
+		},
+		{
+			name:      "release has blank state slot",
+			notif:     model.Notification{Type: "Release"},
+			wantType:  "★",
+			wantState: " ",
+			wantMuted: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			typeSym, _ := notificationTypeMeta(tt.notif.Type)
+			if typeSym != tt.wantType {
+				t.Errorf("typeSym = %q, want %q", typeSym, tt.wantType)
+			}
+			if w := ansi.StringWidth(typeSym); w != 1 {
+				t.Errorf("typeSym %q width = %d, want 1", typeSym, w)
+			}
+			stateSym, _, muted := notificationStateMeta(tt.notif)
+			if stateSym != tt.wantState || muted != tt.wantMuted {
+				t.Errorf("state = (%q, muted=%v), want (%q, muted=%v)", stateSym, muted, tt.wantState, tt.wantMuted)
+			}
+			if w := ansi.StringWidth(stateSym); w != 1 {
+				t.Errorf("stateSym %q width = %d, want 1", stateSym, w)
+			}
+		})
+	}
+}
