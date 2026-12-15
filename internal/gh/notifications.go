@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,7 +46,9 @@ func (c *Client) FetchNotifications(ctx context.Context, cwd string) ([]model.No
 	}
 
 	out := make([]model.Notification, 0, len(rawList))
+	subjectURLs := make(map[string]string, len(rawList))
 	for _, r := range rawList {
+		subjectURLs[r.ID] = r.Subject.URL
 		out = append(out, model.Notification{
 			ID:         r.ID,
 			Title:      r.Subject.Title,
@@ -65,7 +68,128 @@ func (c *Client) FetchNotifications(ctx context.Context, cwd string) ([]model.No
 		return out[i].ID > out[j].ID
 	})
 
+	c.enrichNotificationStates(ctx, cwd, out, subjectURLs)
+
 	return out, nil
+}
+
+type notificationSubjectRef struct {
+	owner  string
+	repo   string
+	kind   string // "PullRequest" or "Issue"
+	number int
+	idx    int
+}
+
+func parseNotificationSubjectRef(subjectType, subjectURL string) (owner, repo, kind string, number int, ok bool) {
+	if subjectType != "PullRequest" && subjectType != "Issue" {
+		return "", "", "", 0, false
+	}
+	if subjectURL == "" {
+		return "", "", "", 0, false
+	}
+	u, err := url.Parse(subjectURL)
+	if err != nil {
+		return "", "", "", 0, false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	for i := 0; i+4 < len(parts); i++ {
+		if parts[i] != "repos" {
+			continue
+		}
+		o, r, pathKind, idStr := parts[i+1], parts[i+2], parts[i+3], parts[i+4]
+		if o == "" || r == "" {
+			return "", "", "", 0, false
+		}
+		if (subjectType == "PullRequest" && pathKind != "pulls") || (subjectType == "Issue" && pathKind != "issues") {
+			return "", "", "", 0, false
+		}
+		num, err := strconv.Atoi(idStr)
+		if err != nil || num <= 0 {
+			return "", "", "", 0, false
+		}
+		return o, r, subjectType, num, true
+	}
+	return "", "", "", 0, false
+}
+
+type gqlSubjectState struct {
+	State       string `json:"state"`
+	IsDraft     bool   `json:"isDraft"`
+	StateReason string `json:"stateReason"`
+}
+
+type gqlNotificationStatesResp struct {
+	Data map[string]map[string]*gqlSubjectState `json:"data"`
+}
+
+// enrichNotificationStates resolves PR/Issue states in a single batched GraphQL query.
+// Failures and partial errors are ignored so notifications still render with fallback icons.
+func (c *Client) enrichNotificationStates(ctx context.Context, cwd string, notifs []model.Notification, subjectURLs map[string]string) {
+	byRepo := make(map[string][]notificationSubjectRef)
+	var repoKeys []string
+
+	for i, n := range notifs {
+		owner, repo, kind, num, ok := parseNotificationSubjectRef(n.Type, subjectURLs[n.ID])
+		if !ok {
+			continue
+		}
+		key := owner + "/" + repo
+		if _, exists := byRepo[key]; !exists {
+			repoKeys = append(repoKeys, key)
+		}
+		byRepo[key] = append(byRepo[key], notificationSubjectRef{
+			owner:  owner,
+			repo:   repo,
+			kind:   kind,
+			number: num,
+			idx:    i,
+		})
+	}
+	if len(repoKeys) == 0 {
+		return
+	}
+	sort.Strings(repoKeys)
+
+	var q strings.Builder
+	q.WriteString("query {")
+	for rIdx, key := range repoKeys {
+		refs := byRepo[key]
+		fmt.Fprintf(&q, " r%d: repository(owner: %s, name: %s) {", rIdx, strconv.Quote(refs[0].owner), strconv.Quote(refs[0].repo))
+		for _, ref := range refs {
+			if ref.kind == "PullRequest" {
+				fmt.Fprintf(&q, " n%d: pullRequest(number: %d) { state isDraft }", ref.idx, ref.number)
+			} else {
+				fmt.Fprintf(&q, " n%d: issue(number: %d) { state stateReason }", ref.idx, ref.number)
+			}
+		}
+		q.WriteString(" }")
+	}
+	q.WriteString(" }")
+
+	stdout, _, _ := c.runner.Run(ctx, cwd, "gh", "api", "graphql", "-f", "query="+q.String())
+	if len(stdout) == 0 {
+		return
+	}
+
+	var resp gqlNotificationStatesResp
+	if err := json.Unmarshal(stdout, &resp); err != nil {
+		return
+	}
+	for _, repoData := range resp.Data {
+		for itemAlias, st := range repoData {
+			if st == nil || !strings.HasPrefix(itemAlias, "n") {
+				continue
+			}
+			idx, err := strconv.Atoi(itemAlias[1:])
+			if err != nil || idx < 0 || idx >= len(notifs) {
+				continue
+			}
+			notifs[idx].SubjectState = strings.ToUpper(strings.TrimSpace(st.State))
+			notifs[idx].IsDraft = st.IsDraft
+			notifs[idx].StateReason = strings.ToUpper(strings.TrimSpace(st.StateReason))
+		}
+	}
 }
 
 // MarkNotificationRead marks a notification thread as read via gh api.

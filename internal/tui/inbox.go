@@ -75,7 +75,7 @@ func tabClickTarget(x int, unreadCount int, loading bool) (tabState, bool) {
 func notificationTypeMeta(typ string) (sym string, st lipgloss.Style) {
 	switch typ {
 	case "PullRequest":
-		return "●", styleCyan
+		return "⇄", styleCyan
 	case "Issue":
 		return "◎", stylePurple
 	case "CheckSuite":
@@ -87,6 +87,32 @@ func notificationTypeMeta(typ string) (sym string, st lipgloss.Style) {
 	default:
 		return "•", styleMuted
 	}
+}
+
+func notificationStateMeta(n model.Notification) (sym string, st lipgloss.Style, mutedTitle bool) {
+	switch n.Type {
+	case "PullRequest":
+		switch {
+		case n.SubjectState == "MERGED":
+			return "✓", stylePurple, true
+		case n.SubjectState == "CLOSED":
+			return "×", styleDanger, true
+		case n.IsDraft && n.SubjectState == "OPEN":
+			return "◌", styleMuted, true
+		case n.SubjectState == "OPEN":
+			return "●", styleSuccess, false
+		}
+	case "Issue":
+		switch {
+		case n.SubjectState == "CLOSED" && n.StateReason == "NOT_PLANNED":
+			return "⊘", styleMuted, true
+		case n.SubjectState == "CLOSED":
+			return "✓", stylePurple, true
+		case n.SubjectState == "OPEN":
+			return "●", styleSuccess, false
+		}
+	}
+	return " ", styleMuted, false
 }
 
 func notificationReasonMeta(reason string) (label string, st lipgloss.Style) {
@@ -172,7 +198,8 @@ func renderInboxBody(snap model.NotificationsSnapshot, selectedIdx int, width in
 }
 
 func renderNotificationRow(n model.Notification, repoCol, reasonCol int, showReason bool, width int, isSel bool, now time.Time) string {
-	sym, symStyle := notificationTypeMeta(n.Type)
+	typeSym, typeStyle := notificationTypeMeta(n.Type)
+	stateSym, stateStyle, mutedTitle := notificationStateMeta(n)
 	repoShort := shortRepoName(n.Repository)
 	if ansi.StringWidth(repoShort) > repoCol {
 		repoShort = ansi.Truncate(repoShort, repoCol, "…")
@@ -187,7 +214,7 @@ func renderNotificationRow(n model.Notification, repoCol, reasonCol int, showRea
 	}
 	reasonPadded := padRight(reasonLabel, reasonCol)
 
-	fixedPrefixW := ansi.StringWidth(sym) + 1 + ansi.StringWidth(repoPadded) + 1
+	fixedPrefixW := ansi.StringWidth(typeSym) + 1 + ansi.StringWidth(stateSym) + 1 + ansi.StringWidth(repoPadded) + 1
 	fixedSuffixW := 2 + ansi.StringWidth(agePlain)
 	if showReason {
 		fixedSuffixW += 2 + ansi.StringWidth(reasonPadded)
@@ -206,11 +233,19 @@ func renderNotificationRow(n model.Notification, repoCol, reasonCol int, showRea
 	titleStyle := styleRow
 	if isSel {
 		titleStyle = styleRowSelected
+	} else if mutedTitle {
+		titleStyle = styleRowMuted
 	}
 	titleRendered := hyperlink(n.URL, titleStyle.Render(titlePadded))
 
 	var b strings.Builder
-	b.WriteString(symStyle.Render(sym))
+	b.WriteString(typeStyle.Render(typeSym))
+	b.WriteString(" ")
+	if stateSym == " " {
+		b.WriteString(" ")
+	} else {
+		b.WriteString(stateStyle.Render(stateSym))
+	}
 	b.WriteString(" ")
 	b.WriteString(repoStyled)
 	b.WriteString(" ")
