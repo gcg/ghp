@@ -54,6 +54,7 @@ type App struct {
 	scrollY          int
 	inboxSelectedIdx int
 	inboxScrollY     int
+	sectionScroll    [3]int // per-section offsets when the dashboard is too short to show everything
 
 	refreshing      bool
 	inboxRefreshing bool
@@ -318,6 +319,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width = m.Width
 		a.height = m.Height
 		a.settings.SetSize(a.width, a.height)
+		a.revealSelectedInSection()
 		a.clampScroll()
 		return a, nil
 
@@ -360,6 +362,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.selectedIdx < 0 {
 			a.selectedIdx = 0
 		}
+		a.revealSelectedInSection()
 		if a.activeTab == tabDashboard {
 			a.ensureVisible()
 		}
@@ -541,6 +544,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "g", "home":
 			a.setCurrentSelectedIdx(0)
 			a.setCurrentScrollY(0)
+			if a.activeTab == tabDashboard {
+				a.sectionScroll = [3]int{}
+			}
 		case "G", "end":
 			if itemCount > 0 {
 				a.setCurrentSelectedIdx(itemCount - 1)
@@ -595,12 +601,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.Action == tea.MouseActionPress {
 			if m.Button == tea.MouseButtonWheelUp {
+				if a.scrollSectionAt(m.Y-1, -1) {
+					return a, nil
+				}
 				if a.currentScrollY() > 0 {
 					a.setCurrentScrollY(a.currentScrollY() - 1)
 				}
 				a.clampScroll()
 				return a, nil
 			} else if m.Button == tea.MouseButtonWheelDown {
+				if a.scrollSectionAt(m.Y-1, 1) {
+					return a, nil
+				}
 				a.setCurrentScrollY(a.currentScrollY() + 1)
 				a.clampScroll()
 				return a, nil
@@ -684,10 +696,60 @@ func (a *App) renderActiveBody() ([]string, []int) {
 	if a.activeTab == tabInbox {
 		return renderInboxBody(a.inboxSnap, a.inboxSelectedIdx, a.bodyWidth(), a.inboxRefreshing, a.nowFunc())
 	}
-	return renderDashboardBody(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+	l := a.dashboardLayout()
+	return l.lines, l.itemLineMap
+}
+
+func (a *App) dashboardLayout() dashboardLayout {
+	w := a.bodyWidth()
+	return renderDashboardContent(a.snap, a.selectedIdx, w, a.darkBg).layout(w, a.bodyHeight(), a.sectionScroll)
+}
+
+// scrollSectionAt scrolls the dashboard section under the given body line. It
+// reports false when sections are not individually scrollable.
+func (a *App) scrollSectionAt(line, delta int) bool {
+	if a.activeTab != tabDashboard {
+		return false
+	}
+	l := a.dashboardLayout()
+	if !l.windowed {
+		return false
+	}
+	target := 0
+	for i, top := range l.sectionTops {
+		if line >= top {
+			target = i
+		}
+	}
+	a.sectionScroll = l.offsets
+	a.sectionScroll[target] += delta
+	a.sectionScroll = a.dashboardLayout().offsets // clamp
+	return true
+}
+
+// revealSelectedInSection scrolls the selected item's section just enough to
+// show it when the dashboard sections are windowed.
+func (a *App) revealSelectedInSection() {
+	d := renderDashboardContent(a.snap, a.selectedIdx, a.bodyWidth(), a.darkBg)
+	l := d.layout(a.bodyWidth(), a.bodyHeight(), a.sectionScroll)
+	a.sectionScroll = l.offsets
+	if !l.windowed {
+		return
+	}
+	row := a.selectedIdx
+	for i, s := range d.sections {
+		if row < s.itemCount {
+			a.sectionScroll[i] = max(row-l.rowHeights[i]+1, min(l.offsets[i], row))
+			return
+		}
+		row -= s.itemCount
+	}
 }
 
 func (a *App) ensureVisible() {
+	if a.activeTab == tabDashboard {
+		a.revealSelectedInSection()
+	}
 	_, itemLineMap := a.renderActiveBody()
 	selIdx := a.currentSelectedIdx()
 	if selIdx < len(itemLineMap) {

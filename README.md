@@ -24,6 +24,12 @@
 
 <img src="docs/screenshots/tui-narrow-dark.png" alt="GitHub Pulse TUI — Narrow Pane" width="600" />
 
+### Short Pane
+
+![GitHub Pulse TUI — Short Pane](docs/screenshots/tui-short-dark.png)
+
+> When the pane is too short for everything, all sections stay visible and scroll individually: `j`/`k` moves through them, the mouse wheel scrolls the section under the pointer, and the header shows the visible range (e.g. `4-5/5`).
+
 ---
 
 ## Requirements
@@ -130,7 +136,7 @@ You can edit settings directly inside the TUI via the in-app settings screen (`s
 
 - **Dark & Light Themes:** Automatically adapts TUI colors and label contrast to your terminal's dark or light background.
 - **Color Support:** Fully respects standard `NO_COLOR` environment variables and `TERM=dumb`.
-- **Responsive Layout:** Automatically scales cleanly from narrow tmux panes (`width < 110`) to wide split screens (`width >= 110`).
+- **Responsive Layout:** Automatically scales cleanly from narrow tmux panes (`width < 110`) to wide split screens (`width >= 110`), and from short panes with individually scrolling sections to tall ones that show everything.
 
 ---
 
