@@ -144,21 +144,6 @@ func TestAppComprehensive(t *testing.T) {
 		t.Fatalf("expected selectedIdx and scrollY to be 0 after 'g', got %d, %d", app.selectedIdx, app.scrollY)
 	}
 
-	// Real mouse wheel scroll down/up with height=12 (bodyHeight=9)
-	app.height = 12
-	for i := 0; i < 5; i++ {
-		_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown, Y: 5})
-	}
-	if app.scrollY <= 0 {
-		t.Fatalf("expected scrollY > 0 after mouse wheel down, got %d", app.scrollY)
-	}
-
-	for i := 0; i < 5; i++ {
-		_, _ = app.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp, Y: 5})
-	}
-	if app.scrollY != 0 {
-		t.Fatalf("expected scrollY to return to 0 after mouse wheel up, got %d", app.scrollY)
-	}
 	app.height = 35
 
 	// 5. Test opening browser via 'o', Enter, and mouse double click with reset openedURL

@@ -144,7 +144,7 @@ func renderInboxBody(snap model.NotificationsSnapshot, selectedIdx int, width in
 	}
 
 	lines = append(lines, "")
-	lines = append(lines, renderSectionHeader("NOTIFICATIONS INBOX", len(snap.Notifications), "", styleAccent, width))
+	lines = append(lines, renderSectionHeader("NOTIFICATIONS INBOX", fmt.Sprint(len(snap.Notifications)), "", styleAccent, width))
 	lines = append(lines, "")
 
 	if snap.Err != "" {

@@ -50,14 +50,151 @@ func SelectableItems(snap model.Snapshot) []SelectableItem {
 	return items
 }
 
+// dashboardSection is one rendered section: pinned lines (an error, if any) stay
+// put under the header while rows scroll. itemCount is 0 when rows only holds a
+// placeholder such as "No recent PRs".
+type dashboardSection struct {
+	label     string
+	extra     string
+	style     lipgloss.Style
+	pinned    []string
+	rows      []string
+	itemCount int
+}
+
+type dashboardContent struct {
+	banner   []string
+	subtitle []string
+	sections []dashboardSection
+}
+
+// dashboardChrome selects which non-essential lines surround the sections.
+type dashboardChrome struct {
+	padding    bool
+	banner     bool
+	subtitle   bool
+	separators bool
+}
+
+type dashboardLayout struct {
+	lines       []string
+	itemLineMap []int // line of each selectable item, -1 when scrolled out of its section
+	windowed    bool  // sections scroll individually instead of the whole body
+	sectionTops []int
+	rowHeights  []int
+	offsets     [3]int
+}
+
+var fullDashboardChrome = dashboardChrome{padding: true, banner: true, subtitle: true, separators: true}
+
+// compactDashboardChrome lists progressively denser layouts, tried in order
+// until every section can show at least minRows rows.
+var compactDashboardChrome = []struct {
+	chrome  dashboardChrome
+	minRows int
+}{
+	{fullDashboardChrome, 2},
+	{dashboardChrome{banner: true, subtitle: true, separators: true}, 2},
+	{dashboardChrome{banner: true, subtitle: true}, 2},
+	{dashboardChrome{subtitle: true, separators: true}, 2},
+	{dashboardChrome{subtitle: true}, 2},
+	{dashboardChrome{subtitle: true}, 1},
+	{dashboardChrome{}, 1},
+}
+
 func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg bool) (lines []string, itemLineMap []int) {
+	l := renderDashboardContent(snap, selectedIdx, width, darkBg).compose(width, fullDashboardChrome, nil, [3]int{})
+	return l.lines, l.itemLineMap
+}
+
+// layout fits the dashboard into height lines. When the full body is too tall,
+// each section becomes its own scroll window. If even one row per section does
+// not fit, it returns the full body for the caller to scroll as a whole.
+func (d dashboardContent) layout(width, height int, offsets [3]int) dashboardLayout {
+	full := d.compose(width, fullDashboardChrome, nil, [3]int{})
+	if len(full.lines) <= height {
+		return full
+	}
+	for _, c := range compactDashboardChrome {
+		heights := make([]int, len(d.sections))
+		for i, s := range d.sections {
+			heights[i] = min(c.minRows, len(s.rows))
+		}
+		spare := height - len(d.compose(width, c.chrome, heights, offsets).lines)
+		if spare < 0 {
+			continue
+		}
+		// Hand out the remaining lines evenly to sections that still hide rows.
+		for grew := true; grew && spare > 0; {
+			grew = false
+			for i, s := range d.sections {
+				if spare > 0 && heights[i] < len(s.rows) {
+					heights[i]++
+					spare--
+					grew = true
+				}
+			}
+		}
+		l := d.compose(width, c.chrome, heights, offsets)
+		l.windowed = true
+		return l
+	}
+	return full
+}
+
+// compose joins the content into lines, showing heights[i] rows of section i
+// starting at offsets[i]. Nil heights shows every row.
+func (d dashboardContent) compose(width int, chrome dashboardChrome, heights []int, offsets [3]int) dashboardLayout {
+	var l dashboardLayout
+	if chrome.padding {
+		l.lines = append(l.lines, "")
+	}
+	if chrome.banner {
+		l.lines = append(l.lines, d.banner...)
+	}
+	if chrome.subtitle {
+		l.lines = append(l.lines, d.subtitle...)
+	}
+	if chrome.padding {
+		l.lines = append(l.lines, "")
+	}
+	for i, s := range d.sections {
+		if i > 0 && chrome.separators {
+			l.lines = append(l.lines, "")
+		}
+		h := len(s.rows)
+		if heights != nil {
+			h = heights[i]
+		}
+		off := max(0, min(offsets[i], len(s.rows)-h))
+		l.offsets[i] = off
+		l.rowHeights = append(l.rowHeights, h)
+		l.sectionTops = append(l.sectionTops, len(l.lines))
+
+		count := fmt.Sprint(s.itemCount)
+		if h > 0 && h < len(s.rows) {
+			count = fmt.Sprintf("%d-%d/%d", off+1, off+h, s.itemCount)
+		}
+		l.lines = append(l.lines, renderSectionHeader(s.label, count, s.extra, s.style, width))
+		l.lines = append(l.lines, s.pinned...)
+		for r := 0; r < s.itemCount; r++ {
+			line := -1
+			if r >= off && r < off+h {
+				line = len(l.lines) + r - off
+			}
+			l.itemLineMap = append(l.itemLineMap, line)
+		}
+		l.lines = append(l.lines, s.rows[off:off+h]...)
+	}
+	return l
+}
+
+func renderDashboardContent(snap model.Snapshot, selectedIdx int, width int, darkBg bool) dashboardContent {
+	var d dashboardContent
 	contentWidth := width - 2
 	if contentWidth < 10 {
 		contentWidth = width
 	}
-
-	// Top breathing room inside the pane.
-	lines = append(lines, "")
 
 	repoLabel := "GitHub Pulse"
 	if snap.RepoContext.Owner != "" && snap.RepoContext.Name != "" {
@@ -67,7 +204,7 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 	}
 	bannerLines := RenderBanner(repoLabel, width)
 	for _, bl := range bannerLines {
-		lines = append(lines, centerText(styleAccent.Render(bl), width))
+		d.banner = append(d.banner, centerText(styleAccent.Render(bl), width))
 	}
 
 	var subParts []string
@@ -90,104 +227,62 @@ func renderDashboardBody(snap model.Snapshot, selectedIdx int, width int, darkBg
 	}
 	if len(subParts) > 0 {
 		subLine := strings.Join(subParts, styleMuted.Render("  ·  "))
-		lines = append(lines, centerText(subLine, width))
+		d.subtitle = append(d.subtitle, centerText(subLine, width))
 	}
-	lines = append(lines, "")
-
 	globalItemIdx := 0
 
-	isSelected := func(idx int) bool {
-		return idx == selectedIdx
-	}
-
-	addRow := func(rowText string, isSel bool) {
-		cursor := "  "
-		if isSel {
-			cursor = styleAccent.Render("▸ ")
+	addSection := func(label, extra string, style lipgloss.Style, errMsg, emptyMsg string, count int, renderRow func(i int, isSel bool) string) {
+		s := dashboardSection{label: label, extra: extra, style: style, itemCount: count}
+		if errMsg != "" {
+			s.pinned = append(s.pinned, styleDanger.Render("  Error: "+truncateError(errMsg, width)))
+		} else if count == 0 {
+			s.rows = append(s.rows, styleMuted.Render("  "+emptyMsg))
 		}
-		rowFull := cursor + rowText
-		if ansi.StringWidth(rowFull) > width {
-			rowFull = ansi.Truncate(rowFull, width, "")
-		} else if pad := width - ansi.StringWidth(rowFull); pad > 0 {
-			rowFull += strings.Repeat(" ", pad)
+		for i := range count {
+			isSel := globalItemIdx == selectedIdx
+			cursor := "  "
+			if isSel {
+				cursor = styleAccent.Render("▸ ")
+			}
+			s.rows = append(s.rows, padRight(ansi.Truncate(cursor+renderRow(i, isSel), width, ""), width))
+			globalItemIdx++
 		}
-		itemLineMap = append(itemLineMap, len(lines))
-		lines = append(lines, rowFull)
-		globalItemIdx++
+		d.sections = append(d.sections, s)
 	}
 
 	if snap.RepoContext.IsGitRepo {
-		lines = append(lines, renderSectionHeader("RECENT PRS", len(snap.RecentPRs), "", styleSectionPR, width))
-		if snap.PRsErr != "" {
-			lines = append(lines, styleDanger.Render("  Error: "+truncateError(snap.PRsErr, width)))
-		}
-		if len(snap.RecentPRs) == 0 {
-			if snap.PRsErr == "" {
-				lines = append(lines, styleMuted.Render("  No recent PRs"))
-			}
-		} else {
-			numCol := maxPRNumWidth(snap.RecentPRs)
-			for _, pr := range snap.RecentPRs {
-				isSel := isSelected(globalItemIdx)
-				rowStr := renderPRRow(pr, numCol, contentWidth, isSel)
-				addRow(rowStr, isSel)
-			}
-		}
-		lines = append(lines, "")
+		numCol := maxPRNumWidth(snap.RecentPRs)
+		addSection("RECENT PRS", "", styleSectionPR, snap.PRsErr, "No recent PRs", len(snap.RecentPRs), func(i int, isSel bool) string {
+			return renderPRRow(snap.RecentPRs[i], numCol, contentWidth, isSel)
+		})
 	}
 
 	reviewStyle := styleSection
 	if len(snap.WaitingForReview) > 0 {
 		reviewStyle = styleSectionReview
 	}
-	lines = append(lines, renderSectionHeader("WAITING FOR REVIEW", len(snap.WaitingForReview), "", reviewStyle, width))
-	if snap.ReviewsErr != "" {
-		lines = append(lines, styleDanger.Render("  Error: "+truncateError(snap.ReviewsErr, width)))
-	}
-	if len(snap.WaitingForReview) == 0 {
-		if snap.ReviewsErr == "" {
-			lines = append(lines, styleMuted.Render("  No PRs waiting for your review"))
-		}
-	} else {
-		repoCol, numCol := reviewColumnWidths(snap.WaitingForReview)
-		for _, pr := range snap.WaitingForReview {
-			isSel := isSelected(globalItemIdx)
-			rowStr := renderReviewRow(pr, repoCol, numCol, contentWidth, isSel)
-			addRow(rowStr, isSel)
-		}
-	}
-	lines = append(lines, "")
+	repoCol, reviewNumCol := reviewColumnWidths(snap.WaitingForReview)
+	addSection("WAITING FOR REVIEW", "", reviewStyle, snap.ReviewsErr, "No PRs waiting for your review", len(snap.WaitingForReview), func(i int, isSel bool) string {
+		return renderReviewRow(snap.WaitingForReview[i], repoCol, reviewNumCol, contentWidth, isSel)
+	})
 
 	showIssues := snap.RepoContext.IsGitRepo || strings.TrimSpace(snap.IssuesRepo) != "" || len(snap.AssignedIssues) > 0 || snap.IssuesErr != ""
 	if showIssues {
-		extra := sanitizeSingleLine(snap.IssuesRepo)
-		lines = append(lines, renderSectionHeader("ASSIGNED ISSUES", len(snap.AssignedIssues), extra, styleSectionIssue, width))
-		if snap.IssuesErr != "" {
-			lines = append(lines, styleDanger.Render("  Error: "+truncateError(snap.IssuesErr, width)))
-		}
-		if len(snap.AssignedIssues) == 0 {
-			if snap.IssuesErr == "" {
-				lines = append(lines, styleMuted.Render("  No assigned issues"))
-			}
-		} else {
-			numCol := maxIssueNumWidth(snap.AssignedIssues)
-			for _, issue := range snap.AssignedIssues {
-				isSel := isSelected(globalItemIdx)
-				rowStr := renderIssueRow(issue, numCol, contentWidth, darkBg, isSel)
-				addRow(rowStr, isSel)
-			}
-		}
+		numCol := maxIssueNumWidth(snap.AssignedIssues)
+		addSection("ASSIGNED ISSUES", sanitizeSingleLine(snap.IssuesRepo), styleSectionIssue, snap.IssuesErr, "No assigned issues", len(snap.AssignedIssues), func(i int, isSel bool) string {
+			return renderIssueRow(snap.AssignedIssues[i], numCol, contentWidth, darkBg, isSel)
+		})
 	}
 
-	return lines, itemLineMap
+	return d
 }
 
-func renderSectionHeader(label string, count int, extra string, labelStyle lipgloss.Style, width int) string {
+func renderSectionHeader(label, count string, extra string, labelStyle lipgloss.Style, width int) string {
 	title := labelStyle.Render(label)
 	if extra != "" {
 		title += styleMuted.Render(" · " + extra)
 	}
-	countStr := styleMuted.Render(fmt.Sprintf(" (%d)", count))
+	countStr := styleMuted.Render(fmt.Sprintf(" (%s)", count))
 	prefix := title + countStr
 	prefixW := ansi.StringWidth(prefix)
 	ruleLen := width - prefixW - 1
