@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -9,10 +11,18 @@ import (
 	"github.com/gcg/ghp/internal/store"
 )
 
+const (
+	fieldRefresh = iota
+	fieldIssuesRepo
+	fieldMaxItems
+	fieldCount
+)
+
 type SettingsModel struct {
 	store           *store.Store
 	repoKey         string
 	refreshInterval string
+	maxItems        int
 	inputs          []textinput.Model
 	activeField     int
 	saved           bool
@@ -54,6 +64,7 @@ func NewSettingsModel(st *store.Store, repoKey string) SettingsModel {
 		store:           st,
 		repoKey:         repoKey,
 		refreshInterval: cfg.RefreshInterval,
+		maxItems:        cfg.ItemLimit(),
 		inputs:          []textinput.Model{textinput.New(), ti},
 		activeField:     0,
 		width:           80,
@@ -114,41 +125,28 @@ func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "ctrl+s", "enter":
 			return m.SaveAndReturn()
-		case "space", " ":
-			if m.activeField == 0 {
-				m.refreshInterval = cycleRefreshInterval(m.refreshInterval, false)
-				return m, nil
-			}
-		case "right":
-			if m.activeField == 0 {
-				m.refreshInterval = cycleRefreshInterval(m.refreshInterval, false)
+		case "space", " ", "right":
+			if m.cycleActive(1) {
 				return m, nil
 			}
 		case "left":
-			if m.activeField == 0 {
-				m.refreshInterval = cycleRefreshInterval(m.refreshInterval, true)
+			if m.cycleActive(-1) {
 				return m, nil
 			}
 		case "tab", "shift+tab", "down", "j", "up", "k":
-			if m.activeField == 1 && (s == "j" || s == "k") {
+			if m.activeField == fieldIssuesRepo && (s == "j" || s == "k") {
 				var cmd tea.Cmd
 				m.inputs[1], cmd = m.inputs[1].Update(msg)
 				return m, cmd
 			}
 
 			if s == "tab" || s == "down" || s == "j" {
-				m.activeField++
-				if m.activeField > 1 {
-					m.activeField = 0
-				}
+				m.activeField = (m.activeField + 1) % fieldCount
 			} else {
-				m.activeField--
-				if m.activeField < 0 {
-					m.activeField = 1
-				}
+				m.activeField = (m.activeField + fieldCount - 1) % fieldCount
 			}
 
-			if m.activeField == 1 {
+			if m.activeField == fieldIssuesRepo {
 				m.inputs[1].Focus()
 			} else {
 				m.inputs[1].Blur()
@@ -157,7 +155,7 @@ func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	if m.activeField == 1 {
+	if m.activeField == fieldIssuesRepo {
 		var cmd tea.Cmd
 		m.inputs[1], cmd = m.inputs[1].Update(msg)
 		return m, cmd
@@ -166,27 +164,22 @@ func (m SettingsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func cycleRefreshInterval(current string, reverse bool) string {
-	opts := store.RefreshOptions
-	idx := 0
-	for i, o := range opts {
-		if o == current {
-			idx = i
-			break
-		}
+// cycleActive steps the active field's option; it reports false for text fields.
+func (m *SettingsModel) cycleActive(delta int) bool {
+	switch m.activeField {
+	case fieldRefresh:
+		m.refreshInterval = cycleOption(store.RefreshOptions, m.refreshInterval, delta)
+	case fieldMaxItems:
+		m.maxItems = cycleOption(store.MaxItemsOptions, m.maxItems, delta)
+	default:
+		return false
 	}
-	if reverse {
-		idx--
-		if idx < 0 {
-			idx = len(opts) - 1
-		}
-	} else {
-		idx++
-		if idx >= len(opts) {
-			idx = 0
-		}
-	}
-	return opts[idx]
+	return true
+}
+
+func cycleOption[T comparable](opts []T, current T, delta int) T {
+	idx := max(0, slices.Index(opts, current))
+	return opts[(idx+delta+len(opts))%len(opts)]
 }
 
 func (m SettingsModel) SaveAndReturn() (SettingsModel, tea.Cmd) {
@@ -206,6 +199,7 @@ func (m *SettingsModel) Save() (bool, bool, tea.Cmd) {
 		cfg = store.DefaultConfig()
 	}
 	cfg.RefreshInterval = m.refreshInterval
+	cfg.MaxItems = m.maxItems
 	if cfg.Repos == nil {
 		cfg.Repos = make(map[string]store.RepoConfig)
 	}
@@ -245,18 +239,20 @@ func (m SettingsModel) View() string {
 	lblStyle := lipgloss.NewStyle().Width(18)
 	activeLblStyle := lipgloss.NewStyle().Width(18).Foreground(lipgloss.Color("4")).Bold(true)
 
-	refreshLine := ""
-	if m.activeField == 0 {
-		refreshLine = activeLblStyle.Render("Refresh interval:") + " " + styleAccent.Render("[ < "+m.refreshInterval+" > ]")
-	} else {
-		refreshLine = lblStyle.Render("Refresh interval:") + "  < " + m.refreshInterval + " >"
+	optionLine := func(field int, label, value string) string {
+		if m.activeField == field {
+			return activeLblStyle.Render(label) + " " + styleAccent.Render("[ < "+value+" > ]")
+		}
+		return lblStyle.Render(label) + "  < " + value + " >"
 	}
+	refreshLine := optionLine(fieldRefresh, "Refresh interval:", m.refreshInterval)
+	maxItemsLine := optionLine(fieldMaxItems, "Max items:", fmt.Sprintf("%d per section", m.maxItems))
 
 	ti := m.inputs[1]
 	ti.Width = m.inputWidth(boxW)
 	issuesView := ti.View()
 	issuesLine := ""
-	if m.activeField == 1 {
+	if m.activeField == fieldIssuesRepo {
 		issuesLine = activeLblStyle.Render("Issues repo:") + " " + issuesView
 	} else {
 		issuesLine = lblStyle.Render("Issues repo:") + "  " + issuesView
@@ -267,7 +263,7 @@ func (m SettingsModel) View() string {
 		errMsgLine = "\n" + styleDanger.Render("Error: "+m.errMsg)
 	}
 
-	body := "\n" + refreshLine + "\n\n" + issuesLine + errMsgLine + "\n\n" + styleMuted.Render("tab move · space cycle · enter save · esc cancel")
+	body := "\n" + refreshLine + "\n" + issuesLine + "\n" + maxItemsLine + errMsgLine + "\n\n" + styleMuted.Render("tab move · space cycle · enter save · esc cancel")
 
 	pane := renderTitledPane(styleAccent.Render("Settings"), styleMuted.Render("enter save · esc cancel"), body, boxW, boxH, true)
 	w := m.width

@@ -101,6 +101,7 @@ ghp
 ### Default Settings & Structure:
 ```yaml
 refresh_interval: 5m
+max_items: 50   # per dashboard section, up to 50
 repos:
   org/app:
     issues_repo: org/issues
