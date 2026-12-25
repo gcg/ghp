@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -135,12 +136,12 @@ func reduceCheckState(stateStr string) model.CheckState {
 	return model.CheckNone
 }
 
-// FetchRecentPRs fetches open, merged, and closed PRs concurrently, deduplicates by Number (open > merged > closed).
-func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRequest, error) {
+// FetchRecentPRs fetches open, merged, and closed PRs concurrently, deduplicates by Number (open > merged > closed),
+// and returns at most limit PRs.
+func (c *Client) FetchRecentPRs(ctx context.Context, cwd string, limit int) ([]model.PullRequest, error) {
 	jsonFields := "number,title,isDraft,author,reviewDecision,state,headRefName,baseRefName,url,statusCheckRollup,updatedAt"
 
 	states := []string{"open", "merged", "closed"}
-	limits := map[string]string{"open": "30", "merged": "5", "closed": "5"}
 
 	var wg sync.WaitGroup
 	results := make([][]model.PullRequest, 3)
@@ -150,8 +151,7 @@ func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRe
 		wg.Add(1)
 		go func(idx int, state string) {
 			defer wg.Done()
-			limit := limits[state]
-			stdout, stderr, err := c.runner.Run(ctx, cwd, "gh", "pr", "list", "--state", state, "--limit", limit, "--json", jsonFields)
+			stdout, stderr, err := c.runner.Run(ctx, cwd, "gh", "pr", "list", "--state", state, "--limit", strconv.Itoa(limit), "--json", jsonFields)
 			if err != nil {
 				errMsg := strings.TrimSpace(string(stderr))
 				if errMsg == "" {
@@ -246,12 +246,15 @@ func (c *Client) FetchRecentPRs(ctx context.Context, cwd string) ([]model.PullRe
 		}
 		return finalPRs[i].Number > finalPRs[j].Number
 	})
+	if len(finalPRs) > limit {
+		finalPRs = finalPRs[:limit]
+	}
 	return finalPRs, nil
 }
 
 // FetchWaitingReviews fetches PRs awaiting user's review via GraphQL.
-func (c *Client) FetchWaitingReviews(ctx context.Context, cwd string) ([]model.PullRequest, error) {
-	query := `query { search(query: "is:pr is:open review-requested:@me", type: ISSUE, first: 20) { nodes { ... on PullRequest { number title url isDraft reviewDecision mergeable updatedAt author { login } repository { name nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`
+func (c *Client) FetchWaitingReviews(ctx context.Context, cwd string, limit int) ([]model.PullRequest, error) {
+	query := `query { search(query: "is:pr is:open review-requested:@me", type: ISSUE, first: ` + strconv.Itoa(limit) + `) { nodes { ... on PullRequest { number title url isDraft reviewDecision mergeable updatedAt author { login } repository { name nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }`
 
 	stdout, stderr, err := c.runner.Run(ctx, cwd, "gh", "api", "graphql", "-f", "query="+query)
 	if err != nil {
@@ -337,8 +340,8 @@ func (c *Client) FetchWaitingReviews(ctx context.Context, cwd string) ([]model.P
 }
 
 // FetchAssignedIssues fetches open issues assigned to the user.
-func (c *Client) FetchAssignedIssues(ctx context.Context, cwd, issuesRepo string) ([]model.Issue, error) {
-	args := []string{"issue", "list", "--state", "open", "--assignee", "@me", "--limit", "15", "--json", "number,title,labels,url,updatedAt,author"}
+func (c *Client) FetchAssignedIssues(ctx context.Context, cwd, issuesRepo string, limit int) ([]model.Issue, error) {
+	args := []string{"issue", "list", "--state", "open", "--assignee", "@me", "--limit", strconv.Itoa(limit), "--json", "number,title,labels,url,updatedAt,author"}
 	if strings.TrimSpace(issuesRepo) != "" {
 		args = append(args, "-R", issuesRepo)
 	}

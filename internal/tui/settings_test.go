@@ -145,3 +145,19 @@ func TestSettingsViewWidthAndHelpText(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsModelMaxItems(t *testing.T) {
+	st := store.New(t.TempDir(), t.TempDir())
+	_ = st.SaveConfig(store.Config{MaxItems: 500})
+	model := NewSettingsModel(st, "gcg/ghp")
+	if model.maxItems != store.MaxItemsCap {
+		t.Fatalf("expected out-of-range value capped at %d, got %d", store.MaxItemsCap, model.maxItems)
+	}
+	for _, k := range []tea.KeyType{tea.KeyShiftTab, tea.KeyLeft, tea.KeyEnter} {
+		upd, _ := model.Update(tea.KeyMsg{Type: k})
+		model = upd.(SettingsModel)
+	}
+	if cfg, _ := st.LoadConfig(); cfg.ItemLimit() != 30 {
+		t.Fatalf("expected saved limit 30, got %d", cfg.ItemLimit())
+	}
+}

@@ -3,6 +3,8 @@ package gh
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gcg/ghp/internal/model"
@@ -81,7 +83,7 @@ func TestFetchRecentPRs_DeduplicationAndSorting(t *testing.T) {
 		},
 	}
 	client := NewClient(fr)
-	prs, err := client.FetchRecentPRs(context.Background(), ".")
+	prs, err := client.FetchRecentPRs(context.Background(), ".", 50)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -116,7 +118,7 @@ func TestCheckRollup_Reductions(t *testing.T) {
 				},
 			}
 			client := NewClient(fr)
-			prs, err := client.FetchRecentPRs(context.Background(), ".")
+			prs, err := client.FetchRecentPRs(context.Background(), ".", 50)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -143,7 +145,7 @@ func TestFetchWaitingReviews(t *testing.T) {
 		},
 	}
 	client := NewClient(fr)
-	prs, err := client.FetchWaitingReviews(context.Background(), ".")
+	prs, err := client.FetchWaitingReviews(context.Background(), ".", 50)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -173,7 +175,7 @@ func TestFetchAssignedIssues(t *testing.T) {
 			},
 		}
 		client := NewClient(fr)
-		issues, err := client.FetchAssignedIssues(context.Background(), "/tmp/myrepo", "")
+		issues, err := client.FetchAssignedIssues(context.Background(), "/tmp/myrepo", "", 50)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -194,7 +196,7 @@ func TestFetchAssignedIssues(t *testing.T) {
 			},
 		}
 		client := NewClient(fr)
-		_, err := client.FetchAssignedIssues(context.Background(), ".", "other/repo")
+		_, err := client.FetchAssignedIssues(context.Background(), ".", "other/repo", 50)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -224,7 +226,7 @@ func TestFetchAll_NonGitAndPartialFailure(t *testing.T) {
 			},
 		}
 		client := NewClient(fr)
-		snap := client.FetchAll(context.Background(), "/tmp/nongit", "")
+		snap := client.FetchAll(context.Background(), "/tmp/nongit", "", 50)
 		if snap.RepoContext.IsGitRepo {
 			t.Errorf("expected IsGitRepo = false")
 		}
@@ -252,7 +254,7 @@ func TestFetchAll_NonGitAndPartialFailure(t *testing.T) {
 			},
 		}
 		client := NewClient(fr)
-		snap := client.FetchAll(context.Background(), "/tmp/nongit", " owner/repo ")
+		snap := client.FetchAll(context.Background(), "/tmp/nongit", " owner/repo ", 50)
 		if len(snap.AssignedIssues) != 1 {
 			t.Errorf("expected 1 assigned issue when issuesRepo is provided, got %d", len(snap.AssignedIssues))
 		}
@@ -280,7 +282,7 @@ func TestFetchAll_NonGitAndPartialFailure(t *testing.T) {
 			},
 		}
 		client := NewClient(fr)
-		snap := client.FetchAll(context.Background(), ".", "")
+		snap := client.FetchAll(context.Background(), ".", "", 50)
 		if snap.PRsErr == "" {
 			t.Errorf("expected PRsErr to be populated")
 		}
@@ -291,4 +293,38 @@ func TestFetchAll_NonGitAndPartialFailure(t *testing.T) {
 			t.Errorf("expected IssuesErr to be empty, got %s", snap.IssuesErr)
 		}
 	})
+}
+
+func TestFetchLimits(t *testing.T) {
+	var calls []string
+	var mu sync.Mutex
+	client := NewClient(runnerFunc(func(args string) string {
+		mu.Lock()
+		calls = append(calls, args)
+		mu.Unlock()
+		if strings.Contains(args, "--state open --limit") {
+			return `[{"number":1,"state":"OPEN"},{"number":2,"state":"OPEN"}]`
+		}
+		if strings.Contains(args, "--state merged") {
+			return `[{"number":3,"state":"MERGED"},{"number":4,"state":"MERGED"}]`
+		}
+		return `[]`
+	}))
+	prs, err := client.FetchRecentPRs(context.Background(), ".", 3)
+	if err != nil || len(prs) != 3 || prs[2].State != "MERGED" {
+		t.Fatalf("want 2 open + 1 merged, got %v, %v", prs, err)
+	}
+	_, _ = client.FetchAssignedIssues(context.Background(), ".", "", 3)
+	_, _ = client.FetchWaitingReviews(context.Background(), ".", 3)
+	for _, c := range calls {
+		if !strings.Contains(c, "--limit 3 ") && !strings.Contains(c, "first: 3)") {
+			t.Errorf("limit not passed: %s", c)
+		}
+	}
+}
+
+type runnerFunc func(args string) string
+
+func (f runnerFunc) Run(_ context.Context, _, _ string, args ...string) ([]byte, []byte, error) {
+	return []byte(f(strings.Join(args, " "))), nil, nil
 }

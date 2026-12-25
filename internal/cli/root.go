@@ -101,10 +101,14 @@ func Run(args []string, stdout, stderr io.Writer, opts Options) int {
 
 			if needsFetch {
 				issuesRepo := ""
+				limit := store.MaxItemsCap
 				if st != nil {
 					issuesRepo = st.ResolveIssuesRepo(repoKey)
+					if cfg, err := st.LoadConfig(); err == nil {
+						limit = cfg.ItemLimit()
+					}
 				}
-				fetched := client.FetchAll(ctx, dir, issuesRepo)
+				fetched := client.FetchAll(ctx, dir, issuesRepo, limit)
 				if found && loadErr == nil {
 					snap = model.MergeSnapshot(snap, fetched)
 				} else {

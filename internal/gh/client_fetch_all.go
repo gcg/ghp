@@ -11,8 +11,8 @@ import (
 
 // FetchAll calls DetectRepo, then concurrently fetches RecentPRs (when IsGitRepo),
 // WaitingForReview (always), and AssignedIssues (when IsGitRepo || issuesRepo != ""),
-// capturing per-section errors and setting LastRefreshed / FetchedAt.
-func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Snapshot {
+// with at most limit items each, capturing per-section errors and setting LastRefreshed / FetchedAt.
+func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string, limit int) model.Snapshot {
 	repoCtx := c.DetectRepo(ctx, cwd)
 
 	var (
@@ -29,7 +29,7 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 		go func() {
 			defer wg.Done()
 			var err error
-			prs, err = c.FetchRecentPRs(ctx, cwd)
+			prs, err = c.FetchRecentPRs(ctx, cwd, limit)
 			if err != nil {
 				prsErr = err
 			}
@@ -41,7 +41,7 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 	go func() {
 		defer wg.Done()
 		var err error
-		reviews, err = c.FetchWaitingReviews(ctx, cwd)
+		reviews, err = c.FetchWaitingReviews(ctx, cwd, limit)
 		if err != nil {
 			reviewsErr = err
 		}
@@ -55,7 +55,7 @@ func (c *Client) FetchAll(ctx context.Context, cwd, issuesRepo string) model.Sna
 		go func() {
 			defer wg.Done()
 			var err error
-			issues, err = c.FetchAssignedIssues(ctx, cwd, trimmedIssuesRepo)
+			issues, err = c.FetchAssignedIssues(ctx, cwd, trimmedIssuesRepo, limit)
 			if err != nil {
 				issuesErr = err
 			}

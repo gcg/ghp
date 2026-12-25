@@ -217,14 +217,18 @@ func (a *App) Init() tea.Cmd {
 func (a *App) fetchSnapshotCmd() tea.Cmd {
 	return func() tea.Msg {
 		issuesRepo := ""
+		limit := store.MaxItemsCap
 		rKey := a.repoKey
 		if rKey == "" {
 			rKey = "default"
 		}
 		if a.store != nil {
 			issuesRepo = a.store.ResolveIssuesRepo(rKey)
+			if cfg, err := a.store.LoadConfig(); err == nil {
+				limit = cfg.ItemLimit()
+			}
 		}
-		snap := a.client.FetchAll(context.Background(), a.cwd, issuesRepo)
+		snap := a.client.FetchAll(context.Background(), a.cwd, issuesRepo, limit)
 		if a.store != nil {
 			toSave := snap
 			if cached, found, err := a.store.LoadCache(rKey); err == nil && found {
@@ -463,7 +467,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						}
 					}
 
-					if newIssuesRepo != oldIssuesRepo {
+					if newIssuesRepo != oldIssuesRepo || newCfg.ItemLimit() != oldCfg.ItemLimit() {
 						a.refreshing = true
 						cmds = append(cmds, a.fetchSnapshotCmd())
 					}

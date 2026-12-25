@@ -12,12 +12,18 @@ import (
 
 var RefreshOptions = []string{"1m", "2m", "5m", "10m", "15m", "30m", "off"}
 
+// MaxItemsCap is both the default and the upper bound for Config.MaxItems.
+const MaxItemsCap = 50
+
+var MaxItemsOptions = []int{5, 10, 20, 30, MaxItemsCap}
+
 type RepoConfig struct {
 	IssuesRepo string `yaml:"issues_repo,omitempty"`
 }
 
 type Config struct {
 	RefreshInterval string                `yaml:"refresh_interval,omitempty"`
+	MaxItems        int                   `yaml:"max_items,omitempty"`
 	Repos           map[string]RepoConfig `yaml:"repos,omitempty"`
 }
 
@@ -52,8 +58,17 @@ func Default() (*Store, error) {
 func DefaultConfig() Config {
 	return Config{
 		RefreshInterval: "5m",
+		MaxItems:        MaxItemsCap,
 		Repos:           make(map[string]RepoConfig),
 	}
+}
+
+// ItemLimit is the maximum number of items to fetch per dashboard section.
+func (c Config) ItemLimit() int {
+	if c.MaxItems <= 0 || c.MaxItems > MaxItemsCap {
+		return MaxItemsCap
+	}
+	return c.MaxItems
 }
 
 func (c Config) RefreshDuration() time.Duration {
